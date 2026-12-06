@@ -20,7 +20,7 @@ DEFAULT_ACCOUNT = "default"
 DEFAULT_TID = 231
 BILIUP_BIN = ENGINE_DIR / "bin" / "biliup"
 
-# Shared medias/ slot picker (also used by buffer-publish).
+# Shared medias/ slot picker (also used by x-publish).
 if str(MEDIA_ROOT) not in sys.path:
     sys.path.insert(0, str(MEDIA_ROOT))
 from media_slots import find_nearest_slot, parse_now  # noqa: E402
@@ -174,7 +174,7 @@ def main() -> int:
         "--now",
         type=str,
         default=None,
-        help="Override local time for slot pick, e.g. 19:00 or 2026-11-19T19:00 (same as buffer_publish).",
+        help="Override local time for slot pick, e.g. 19:00 or 2026-11-19T19:00 (same as x_publish).",
     )
     parser.add_argument(
         "--account",

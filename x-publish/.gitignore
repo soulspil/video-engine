@@ -1,0 +1,10 @@
+config.json
+outbox/
+logs/
+outbox/.lock-*
+__pycache__/
+*.pyc
+.pytest_cache/
+.x_oauth_tokens.json
+.x_bearer.env
+.x_oauth_client.json

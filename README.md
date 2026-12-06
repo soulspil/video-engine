@@ -9,6 +9,7 @@
 - **剧本与成片质检**：`script_lint.py`、`storyboard_lint.py`、`topic_dedup.py`、`qc_check.sh`
 - **Colab Pro 离线素材工厂**：`scripts/` 下的 `scan_static_bank_gaps.py`、`colab_refresh_assets.py`、`colab_batch_assets.py`、`colab_remote_worker.py`（基于 `FLUX.1-schnell` 生图与 `Wan2.1-T2V-1.3B` 生成 B-roll）、`upscale_image_bank.py`
 - **多平台视频与图文分发**：
+  - X 直发（图文 Articles / 视频分片上传）：`x-publish/`（`python3 -m x_publish`）
   - 视频上传：`upload_douyin.py`、`upload_bilibili.py`、`upload_baijiahao.py`、`upload_youtube.py`
   - 图文 / 动态 / 社区帖：`publish_article_all.py`、`publish_toutiao.py`、`toutiao_finalize.py`、`publish_douyin_article.py`、`publish_baijiahao_article.py`、`publish_xiaohongshu_article.py`、`publish_youtube_post.py`、`upload_bilibili_article.py`、`upload_bilibili_dynamic.py`、`export_article_html.py`
 
@@ -26,6 +27,7 @@ video-engine/
 ├── script_lint.py            # 口播稿规则校验
 ├── storyboard_lint.py        # 分镜与素材匹配校验
 ├── qc_check.sh               # 成片质量检查脚本
+├── x-publish/                # X Articles / 视频直发 CLI（原 buffer-publish）
 ├── upload_*.py               # 各平台视频/专栏/动态上传脚本
 ├── publish_*.py              # 各平台图文/社区帖发布脚本
 └── package.json              # Remotion 与前端依赖
