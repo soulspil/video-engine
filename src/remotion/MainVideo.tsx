@@ -1234,7 +1234,7 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
         return {
           label: ch.label,
           startFrame:
-            ch.startFrame ?? sceneTimeline[sIdx].globalSpeakStartFrame,
+            ch.startFrame ?? sceneTimeline[sIdx].globalStartFrame,
           endFrame: ch.endFrame ?? sceneTimeline[eIdx].globalEndFrame,
           order: idx,
         };
@@ -1273,7 +1273,7 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
         const raw = entry.scene.chapter?.trim();
         const label = raw && raw.length > 0 ? raw : prevLabel;
         prevLabel = label;
-        const entryStart = entry.globalSpeakStartFrame;
+        const entryStart = entry.globalStartFrame;
         const last = groups[groups.length - 1];
         if (last && last.label === label) {
           last.endFrame = entry.globalEndFrame;
@@ -1301,7 +1301,7 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
     if (n <= 2) {
       return sceneTimeline.map((entry, idx) => ({
         label: idx === 0 ? "痛点" : "避坑",
-        startFrame: entry.globalSpeakStartFrame,
+        startFrame: entry.globalStartFrame,
         endFrame: entry.globalEndFrame,
       }));
     }
@@ -1310,17 +1310,17 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
     return [
       {
         label: "痛点",
-        startFrame: sceneTimeline[0].globalSpeakStartFrame,
+        startFrame: sceneTimeline[0].globalStartFrame,
         endFrame: sceneTimeline[split1 - 1].globalEndFrame,
       },
       {
         label: "原理",
-        startFrame: sceneTimeline[split1].globalSpeakStartFrame,
+        startFrame: sceneTimeline[split1].globalStartFrame,
         endFrame: sceneTimeline[split2 - 1].globalEndFrame,
       },
       {
         label: "避坑",
-        startFrame: sceneTimeline[split2].globalSpeakStartFrame,
+        startFrame: sceneTimeline[split2].globalStartFrame,
         endFrame: sceneTimeline[n - 1].globalEndFrame,
       },
     ];
