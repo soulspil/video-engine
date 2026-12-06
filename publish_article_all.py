@@ -359,6 +359,7 @@ def _run_platform(
     draft_only: bool,
     timeout: int,
     extra_args: list[str] | None = None,
+    keep_receipts: bool = False,
 ) -> dict[str, Any]:
     cmd = [PYTHON_BIN, str(script_path), "--md", str(md_path)]
     if headless:
@@ -398,7 +399,10 @@ def _run_platform(
         "exit_code": proc.returncode,
     }
     if not dry_run and snap_path.is_file():
-        out["snapshot"] = str(snap_path)
+        if proc.returncode == 0 and not keep_receipts:
+            snap_path.unlink(missing_ok=True)
+        else:
+            out["snapshot"] = str(snap_path)
     if isinstance(snap_data, dict):
         for key in (
             "post_url",
@@ -442,6 +446,7 @@ def main() -> int:
     parser.add_argument("--headed", dest="headless", action="store_false", help="Run visible browsers.")
     parser.add_argument("--dry-run", action="store_true", help="Dry-run without publishing or modifying HTML/snapshots.")
     parser.add_argument("--draft-only", action="store_true", help="Save drafts only on supported platforms.")
+    parser.add_argument("--keep-receipts", action="store_true", help="Keep per-platform receipt JSON files after successful publish.")
     parser.add_argument("--timeout", type=int, default=300, help="Per-platform timeout seconds (default: 300).")
     args = parser.parse_args()
 
@@ -541,6 +546,7 @@ def main() -> int:
                     args.draft_only,
                     args.timeout,
                     (["--title", args.douyin_title] if name == "douyin" and args.douyin_title else None),
+                    args.keep_receipts,
                 ): name
                 for name, script, snap_tpl in selected
             }

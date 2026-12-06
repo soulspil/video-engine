@@ -11,7 +11,7 @@ from pathlib import Path
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
 
-from publish_article_all import convert_html_to_markdown  # noqa: E402
+from publish_article_all import _run_platform, convert_html_to_markdown  # noqa: E402
 
 SAMPLE_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -141,6 +141,42 @@ class TestPublishArticleAllHtmlCli(unittest.TestCase):
                 self.assertEqual(summary["platforms"][plat]["status"], "SUCCESS")
             self.assertFalse((root / "article.md").exists())
             self.assertEqual(list(root.glob(".dryrun_*")), [])
+
+
+class TestRunPlatformReceiptCleanup(unittest.TestCase):
+    def test_cleans_up_success_receipt_but_keeps_failed_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            md_path = root / "article-1115.md"
+            md_path.write_text("# 标题\n\n正文\n", encoding="utf-8")
+
+            ok_script = root / "ok_pub.py"
+            ok_script.write_text(
+                "import json, pathlib, sys\n"
+                "md = pathlib.Path(sys.argv[sys.argv.index('--md') + 1])\n"
+                "snap = md.parent / f'douyin-{md.stem}.json'\n"
+                "snap.write_text(json.dumps({'status': 'SUCCESS', 'url': 'https://example.com/ok'}), encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            res_ok = _run_platform("douyin", ok_script, "douyin-{stem}.json", md_path, True, False, False, 30)
+            self.assertEqual(res_ok["status"], "SUCCESS")
+            self.assertEqual(res_ok["url"], "https://example.com/ok")
+            self.assertNotIn("snapshot", res_ok)
+            self.assertFalse((root / "douyin-article-1115.json").exists())
+
+            fail_script = root / "fail_pub.py"
+            fail_script.write_text(
+                "import json, pathlib, sys\n"
+                "md = pathlib.Path(sys.argv[sys.argv.index('--md') + 1])\n"
+                "snap = md.parent / f'baijiahao-{md.stem}.json'\n"
+                "snap.write_text(json.dumps({'status': 'FAILED'}), encoding='utf-8')\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            res_fail = _run_platform("baijiahao", fail_script, "baijiahao-{stem}.json", md_path, True, False, False, 30)
+            self.assertEqual(res_fail["status"], "FAILED")
+            self.assertEqual(res_fail["snapshot"], str(root / "baijiahao-article-1115.json"))
+            self.assertTrue((root / "baijiahao-article-1115.json").is_file())
 
 
 if __name__ == "__main__":
