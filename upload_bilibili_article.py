@@ -53,6 +53,7 @@ ALLOWED_TAGS = frozenset(
 
 if str(MEDIA_ROOT) not in sys.path:
     sys.path.insert(0, str(MEDIA_ROOT))
+from bilibili_receipts import bilibili_receipt_path, receipt_day_from_slot_or_path  # noqa: E402
 from media_slots import find_nearest_slot, parse_now  # noqa: E402
 
 
@@ -746,7 +747,11 @@ def main() -> int:
 
     cvid = result["cvid"]
     hhmm = _hhmm_from_slot_or_md(slot_key, source_path)
-    receipt_path = source_path.parent / f"bilibili-article-{hhmm}.json"
+    day = receipt_day_from_slot_or_path(slot_key, source_path)
+    receipt_path = bilibili_receipt_path(
+        MEDIA_ROOT, day=day, kind="article", hhmm=hhmm
+    )
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
     receipt = {
         "platform": "bilibili",
         "kind": "article",
