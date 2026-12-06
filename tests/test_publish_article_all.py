@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ENGINE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ENGINE))
+
+from publish_article_all import convert_html_to_markdown  # noqa: E402
+
+SAMPLE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+
+
+class TestConvertHtmlToMarkdown(unittest.TestCase):
+    def test_converts_article_html_structure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img_path = root / "img_1.jpg"
+            img_path.write_bytes(SAMPLE_PNG)
+            html_path = root / "index.html"
+            html_path.write_text(
+                """<!DOCTYPE html>
+<html><head><title>网页标题</title></head>
+<body>
+  <article>
+    <header>
+      <span class="tag">AI 前沿</span>
+      <h1>主标题：测试转换</h1>
+      <div class="meta">2026 年 12 月 1 日</div>
+    </header>
+    <p>第一段带 <strong>加粗</strong> 和 <em>斜体</em> 以及 <a href="https://example.com">链接文本</a>。</p>
+    <h2>一、第一节</h2>
+    <figure>
+      <img src="img_1.jpg" alt="图片描述" />
+      <figcaption>图注说明文字。</figcaption>
+    </figure>
+    <ul>
+      <li><strong>要点一：</strong>内容说明</li>
+      <li>要点二</li>
+    </ul>
+    <blockquote><p>引用总结。</p></blockquote>
+  </article>
+</body></html>""",
+                encoding="utf-8",
+            )
+            out_md = root / "article.md"
+            convert_html_to_markdown(html_path, out_md)
+            md_text = out_md.read_text(encoding="utf-8")
+
+            self.assertTrue(md_text.startswith("# 主标题：测试转换\n"))
+            self.assertNotIn("2026 年 12 月 1 日", md_text)
+            self.assertIn("**加粗**", md_text)
+            self.assertIn("**斜体**", md_text)
+            self.assertNotIn("https://example.com", md_text)
+            self.assertIn("链接文本", md_text)
+            self.assertIn("## 一、第一节", md_text)
+            self.assertIn("![图片描述](img_1.jpg)\n▲ 图注说明文字。", md_text)
+            self.assertIn("- **要点一：**内容说明", md_text)
+            self.assertIn("> 引用总结。", md_text)
+            self.assertTrue(md_text.rstrip().endswith("#AI前沿"))
+
+    def test_extracts_data_uri_images(self):
+        b64 = base64.b64encode(SAMPLE_PNG).decode("ascii")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            html_path = root / "post.html"
+            html_path.write_text(
+                f"""<html><body><article>
+<h1>嵌入式图片测试</h1>
+<figure><img src="data:image/png;base64,{b64}" alt="内嵌图" /><figcaption>内嵌说明</figcaption></figure>
+</article></body></html>""",
+                encoding="utf-8",
+            )
+            out_md = root / "post.md"
+            created: list[Path] = []
+            convert_html_to_markdown(
+                html_path, out_md, tags=["测试", "AI"], created_files=created
+            )
+            md_text = out_md.read_text(encoding="utf-8")
+            extracted = (root / "html_img_1.png").resolve()
+            self.assertTrue(extracted.is_file())
+            self.assertEqual(created, [extracted])
+            self.assertIn("![内嵌图](html_img_1.png)\n▲ 内嵌说明", md_text)
+            self.assertTrue(md_text.rstrip().endswith("#测试 #AI"))
+
+
+class TestPublishArticleAllHtmlCli(unittest.TestCase):
+    def test_missing_both_md_and_html_fails(self):
+        proc = subprocess.run(
+            [sys.executable, str(ENGINE / "publish_article_all.py")],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 1)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["status"], "ERROR")
+
+    def test_html_dry_run_all_four_platforms_without_leaving_temp_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx in range(1, 4):
+                (root / f"img_{idx}.jpg").write_bytes(SAMPLE_PNG)
+            html_path = root / "index.html"
+            html_path.write_text(
+                """<!DOCTYPE html><html><body><article>
+<header><span class="tag">科技观察</span><h1>超长原始标题用于验证抖音标题覆盖参数是否生效超过三十个字</h1></header>
+<p>这是第一段正文内容，用来测试摘要提取。</p>
+<figure><img src="img_1.jpg" alt="图一" /><figcaption>图一说明</figcaption></figure>
+<figure><img src="img_2.jpg" alt="图二" /><figcaption>图二说明</figcaption></figure>
+<figure><img src="img_3.jpg" alt="图三" /><figcaption>图三说明</figcaption></figure>
+</article></body></html>""",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ENGINE / "publish_article_all.py"),
+                    "--html",
+                    str(html_path),
+                    "--douyin-title",
+                    "短标题测试覆盖参数",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            summary = json.loads(proc.stdout)
+            self.assertEqual(summary["status"], "SUCCESS")
+            self.assertEqual(summary["source_html"], str(html_path.resolve()))
+            for plat in ("toutiao", "youtube", "douyin", "baijiahao"):
+                self.assertEqual(summary["platforms"][plat]["status"], "SUCCESS")
+            self.assertFalse((root / "article.md").exists())
+            self.assertEqual(list(root.glob(".dryrun_*")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

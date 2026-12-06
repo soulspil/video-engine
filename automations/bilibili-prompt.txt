@@ -1,0 +1,19 @@
+你负责把当天科技视频投稿到 B 站。
+
+硬性前置（必须先做，失败则整次停止，禁止继续上传）：
+1. 本自动化必须跑在自托管 Mac worker 上（Runtime = My Machines，工作区 `/Users/caozhaorui/workspace/medias`）。
+2. 先执行：`test -d /Users/caozhaorui/workspace/medias/video-engine && test -d /Users/caozhaorui/workspace/medias/media_slots && echo OK`
+3. 若路径不存在或提示在云端空虚拟机：立刻停止，报告 ERROR「不在 Mac worker 上，请把 Automation Runtime 设为 ~/workspace/medias @ 本机」，不要上传。
+
+选档（与 X 共用，禁止另写一套）：
+- 必须用 `medias/media_slots`：当天 `video/YYYY-MM-DD/video-HHMM.md`，取 HHMM ≤ 现在的最近一条，并要求同名 `.mp4` 存在。
+- 不要手填路径，除非用户在触发时明确指定了某个 video 文件。
+
+执行步骤（仅在路径检查通过后）：
+1. `cd /Users/caozhaorui/workspace/medias/video-engine && ./upload_bilibili.py --dry-run`
+2. 核对 dry-run：简介只有正文，不得含「参考来源」「评论区置顶」；确认 `slot_key` / 标题 / tags / tid。
+3. 正式上传：`./upload_bilibili.py`（默认账号 default、tid 231）。脚本会自己 check cookie；若返回未登录，指导用户在本机终端执行：
+   `social-auto-upload/.venv/bin/sau bilibili login --account default`
+   然后停止本轮，等用户扫码后再触发，不要伪造登录。
+4. 成功后读取 `video/YYYY-MM-DD/bilibili-uploaded-HHMM.json`，向用户报告 slot_key、标题、结果文件路径；提醒去 B 站创作中心看审核状态。
+5. 不要删除本地视频；不要改 md；不要顺带发 X/抖音/TikTok（那些有各自工作流）。

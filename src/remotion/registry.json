@@ -1,0 +1,193 @@
+{
+  "schemaVersion": "1.0",
+  "components": [
+    {
+      "name": "HookImpact",
+      "description": "黄金 3 秒痛点砸字与反转悬念开场，采用高弹性撞击入场与前 12 帧警示抖动，支持红线划除/徽章反转两段节拍及 macOS 报错弹窗，3 秒后干净退场",
+      "requiredProps": ["headline"],
+      "optionalProps": [
+        "badge",
+        "accentColor",
+        "errorLogLines",
+        "terminalTitle",
+        "spotlight",
+        "durationInFrames",
+        "sfxTriggersMs",
+        "captions",
+        "narration"
+      ]
+    },
+    {
+      "name": "ChatDemo",
+      "description": "柔光深灰暗调卡片模拟 AI 对话框流式打字、光标呼吸、字数超标飙红抖动等软件交互演示，随口播节点触发警示状态切换",
+      "requiredProps": ["userPrompt", "aiResponse"],
+      "optionalProps": [
+        "counterTarget",
+        "counterActual",
+        "warningLabel",
+        "counterUnit",
+        "headerTitle",
+        "hideCounter",
+        "footerText",
+        "cardHeight",
+        "durationInFrames",
+        "sfxTriggersMs",
+        "captions",
+        "narration"
+      ]
+    },
+    {
+      "name": "DocZoomFocus",
+      "description": "官方文档/网页/macOS 终端代码高密度展示：支持 3D 推镜与荧光笔划重点，或传入 rows/logLines + highlightRow 触发 15~18 帧局部高光定格",
+      "requiredProps": ["zoomScale", "calloutLabel"],
+      "optionalProps": [
+        "highlightColor",
+        "focusBox",
+        "asset",
+        "rows",
+        "logLines",
+        "highlightRow",
+        "highlightSequence",
+        "highlightStartFrame",
+        "highlightDurationFrames",
+        "highlightTone",
+        "durationInFrames",
+        "sfxTriggersMs",
+        "captions",
+        "narration"
+      ]
+    },
+    {
+      "name": "VisualMetaphor",
+      "description": "纯代码 SVG/Canvas 柔光深灰 Bento 生活类比图形、broll_bank 动态视频、image_bank 竖屏配图（Ken Burns 缓动）或暗黑定格剪报模式（metaphorType='dark_collage'，支持 collageItems + 可选 icon_3d 贴纸，免视频 API Key 还原杂志拼贴定格节奏），至少包含两段动作",
+      "requiredProps": ["metaphorType", "metricLabel"],
+      "optionalProps": [
+        "accentColor",
+        "dynamicRange",
+        "asset",
+        "brollVideoPath",
+        "icon3dPath",
+        "imageBankPath",
+        "collageItems",
+        "collageTag",
+        "durationInFrames",
+        "sfxTriggersMs",
+        "captions",
+        "narration"
+      ]
+    },
+    {
+      "name": "CompareSplit",
+      "description": "极简对比模板，支持左右双卡 VS (split-cards) 与横向条形图对比 (horizontal-bars) 两种 Bento 视觉变体，避免同视频内模板重复",
+      "requiredProps": ["leftTitle", "leftMetric", "rightTitle", "rightMetric"],
+      "optionalProps": [
+        "winnerSide",
+        "winnerLabel",
+        "winnerTone",
+        "variant",
+        "leftBarPercent",
+        "rightBarPercent",
+        "headerTitle",
+        "headerBadge",
+        "durationInFrames",
+        "sfxTriggersMs",
+        "captions",
+        "narration"
+      ]
+    },
+    {
+      "name": "ActionCard",
+      "description": "结尾 1~4 步 Bento 实操清单与 macOS 深色悬浮提示词框，随口播依次点亮打勾，严格置于底部字幕安全区上方",
+      "requiredProps": ["steps"],
+      "optionalProps": [
+        "promptText",
+        "promptLabel",
+        "tagLabel",
+        "ctaText",
+        "bookmarkHint",
+        "headerLabel",
+        "badgeText",
+        "variant",
+        "accentColor",
+        "durationInFrames",
+        "sfxTriggersMs",
+        "captions",
+        "narration"
+      ]
+    },
+    {
+      "name": "HeroMetric",
+      "description": "高信息密度仪表盘与数字滚轮组件：环形进度表 + spring() 从 0 冲到目标值的 Number Ticker + 分批入场指标胶囊",
+      "requiredProps": ["value", "label"],
+      "optionalProps": [
+        "fromValue",
+        "decimals",
+        "unit",
+        "subtitle",
+        "maxGaugeValue",
+        "badge",
+        "tone",
+        "accentColor",
+        "metrics",
+        "durationInFrames"
+      ]
+    },
+    {
+      "name": "EvidenceCard",
+      "description": "实证卡片组件：真实截图或对话/文档实证框 + SVG stroke-dashoffset 荧光笔划过动画 + 红框脉冲聚焦 + 结论胶囊",
+      "requiredProps": ["title"],
+      "optionalProps": [
+        "sourceLabel",
+        "imagePath",
+        "evidenceLines",
+        "highlightPhrase",
+        "focusBox",
+        "calloutText",
+        "accentColor",
+        "durationInFrames"
+      ]
+    },
+    {
+      "name": "TerminalLog",
+      "description": "命令行与 AI 实时流式打字机组件：光标闪烁、逐行输出与 PASS/ALERT/WARN 状态徽章",
+      "requiredProps": ["lines"],
+      "optionalProps": [
+        "title",
+        "command",
+        "summaryBadge",
+        "accentColor",
+        "durationInFrames"
+      ]
+    },
+    {
+      "name": "DiagramFlow",
+      "description": "高密度机制流转图组件：集成 lucide-react 矢量图标、AnimatedBeam 动态光束连线与 @remotion/lottie 微动效，每 1.5s 推进激活节点",
+      "requiredProps": ["nodes"],
+      "optionalProps": [
+        "title",
+        "showLottie",
+        "footerNote",
+        "accentColor",
+        "durationInFrames"
+      ]
+    },
+    {
+      "name": "DataTrendChart",
+      "description": "高密度数据趋势与分布图表组件：参数化支持折线/曲线 (line)、对比柱图 (bar)、概率直方图 (histogram) 与阶梯阈值 (step)，带峰值脉冲与阈值参考线，替代手写一次性 SVG 图表",
+      "requiredProps": ["title", "points"],
+      "optionalProps": [
+        "variant",
+        "unit",
+        "subtitle",
+        "badge",
+        "yAxisLabel",
+        "thresholdValue",
+        "thresholdLabel",
+        "calloutText",
+        "tone",
+        "accentColor",
+        "durationInFrames"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+{
+  "generatedAt": "2026-12-06T14:49:24",
+  "scannedEpisodes": 34,
+  "existingCounts": {
+    "image_bank": 50,
+    "broll_bank": 13
+  },
+  "plannedCount": 8,
+  "items": [
+    {
+      "id": "vimg_51_ai",
+      "kind": "image_bank",
+      "priority": "P1_UPCOMING_HOOK",
+      "source_episode": "2026-12-05-1900",
+      "topic": "给 AI 立的规矩越多，为啥反而越容易漏？",
+      "tags": [
+        "AI翻译",
+        "AI术语表"
+      ],
+      "prompt": "Conceptual visual metaphor illustrating: 给 AI 立的规矩越多，为啥反而越容易漏？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks."
+    },
+    {
+      "id": "vimg_52_topic_52",
+      "kind": "image_bank",
+      "priority": "P1_UPCOMING_HOOK",
+      "source_episode": "2026-12-04-0945",
+      "topic": "手机还有电冬天怎么老关机？",
+      "tags": [
+        "隐私安全",
+        "截图打码",
+        "微信防坑",
+        "荧光笔还原"
+      ],
+      "prompt": "Conceptual visual metaphor illustrating: 手机还有电冬天怎么老关机？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks."
+    },
+    {
+      "id": "vimg_53_topic_53",
+      "kind": "image_bank",
+      "priority": "P1_UPCOMING_HOOK",
+      "source_episode": "2026-12-02-0945",
+      "topic": "照片打马赛克真能涂严实吗？",
+      "tags": [
+        "住酒店防偷拍",
+        "隐私安全",
+        "旅游避坑",
+        "隐私保护"
+      ],
+      "prompt": "Conceptual visual metaphor illustrating: 照片打马赛克真能涂严实吗？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks."
+    },
+    {
+      "id": "vimg_54_ai",
+      "kind": "image_bank",
+      "priority": "P1_UPCOMING_HOOK",
+      "source_episode": "2026-11-30-1900",
+      "topic": "为啥你故意给错前提，AI居然顺着猛夸你？",
+      "tags": [
+        "提示词",
+        "AI避坑",
+        "AI工具",
+        "提示词模板"
+      ],
+      "prompt": "Conceptual visual metaphor illustrating: 为啥你故意给错前提，AI居然顺着猛夸你？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks."
+    },
+    {
+      "id": "colab_broll_14_1tb_931g",
+      "kind": "broll_bank",
+      "priority": "P2_BROLL_GAP",
+      "source_episode": "2026-12-03-0945",
+      "topic": "买1TB硬盘插电脑只剩931G？别急着退货，这69G根本没丢",
+      "tags": [
+        "硬盘容量",
+        "装机避坑",
+        "数码冷知识",
+        "电脑技巧",
+        "移动硬盘"
+      ],
+      "prompt": "Abstract dark tech motion backdrop inspired by: 买1TB硬盘插电脑只剩931G？别急着退货，这69G根本没丢. Seamless dark-charcoal (#1C1F26) abstract tech motion background, smooth subtle volumetric light trails and floating geometric particles in electric blue (#3B82F6) and amber (#FFD60A), vertical 9:16 framing, calm steady camera motion, zero text, zero watermarks."
+    },
+    {
+      "id": "colab_broll_15_mac",
+      "kind": "broll_bank",
+      "priority": "P2_BROLL_GAP",
+      "source_episode": "2026-11-26-0945",
+      "topic": "买两千兆外接硬盘只跑一半速？接口没对上",
+      "tags": [
+        "外接硬盘",
+        "移动固态",
+        "电脑避坑",
+        "数码干货",
+        "移动固态硬盘"
+      ],
+      "prompt": "Abstract dark tech motion backdrop inspired by: 买两千兆外接硬盘只跑一半速？接口没对上. Seamless dark-charcoal (#1C1F26) abstract tech motion background, smooth subtle volumetric light trails and floating geometric particles in electric blue (#3B82F6) and amber (#FFD60A), vertical 9:16 framing, calm steady camera motion, zero text, zero watermarks."
+    },
+    {
+      "id": "colab_broll_16_topic_16",
+      "kind": "broll_bank",
+      "priority": "P2_BROLL_GAP",
+      "source_episode": "2026-11-20-0945",
+      "topic": "耳机连电脑秒变电话音？改回麦克风就好",
+      "tags": [
+        "蓝牙耳机",
+        "电脑技巧",
+        "电脑设置",
+        "音质变差",
+        "数码常识"
+      ],
+      "prompt": "Abstract dark tech motion backdrop inspired by: 耳机连电脑秒变电话音？改回麦克风就好. Seamless dark-charcoal (#1C1F26) abstract tech motion background, smooth subtle volumetric light trails and floating geometric particles in electric blue (#3B82F6) and amber (#FFD60A), vertical 9:16 framing, calm steady camera motion, zero text, zero watermarks."
+    },
+    {
+      "id": "colab_broll_17_topic_17",
+      "kind": "broll_bank",
+      "priority": "P2_BROLL_GAP",
+      "source_episode": "2026-11-18-0945",
+      "topic": "手机进水后千万别放米袋！官方给出正确晾干三步",
+      "tags": [
+        "手机进水",
+        "苹果手机",
+        "数码常识",
+        "手机急救",
+        "生活小常识"
+      ],
+      "prompt": "Abstract dark tech motion backdrop inspired by: 手机进水后千万别放米袋！官方给出正确晾干三步. Seamless dark-charcoal (#1C1F26) abstract tech motion background, smooth subtle volumetric light trails and floating geometric particles in electric blue (#3B82F6) and amber (#FFD60A), vertical 9:16 framing, calm steady camera motion, zero text, zero watermarks."
+    }
+  ]
+}

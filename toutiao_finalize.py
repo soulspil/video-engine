@@ -1,0 +1,754 @@
+#!/usr/bin/env python3
+"""Playwright helper to open a Toutiao draft, fill triple covers, check '引用AI', wait 10s, and publish."""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import re
+import sys
+import time
+from pathlib import Path
+from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
+
+DEFAULT_PROFILE_DIR = Path.home() / ".config" / "toutiao-playwright" / "profile"
+LOGIN_URL = "https://mp.toutiao.com/auth/page/login/"
+PUBLISH_URL = "https://mp.toutiao.com/profile_v4/graphic/publish"
+DASHBOARD_SUBSTR = "mp.toutiao.com/profile_v4"
+
+
+def _dismiss_overlays(page: Page) -> None:
+    """Close common onboarding popups or modals if present."""
+    selectors = [
+        ".byte-modal-close-icon",
+        ".byte-modal-close",
+        '[class*="guide"] [class*="close"]',
+        'button:has-text("我知道了")',
+        'button:has-text("跳过")',
+    ]
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if loc.is_visible(timeout=400):
+                loc.click(timeout=1000)
+                page.wait_for_timeout(300)
+        except Exception:
+            pass
+
+
+def _is_checked(page: Page, label_text: str) -> bool | None:
+    """Best-effort check whether a checkbox/radio associated with label_text is checked."""
+    try:
+        return page.evaluate(
+            """(txt) => {
+                const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                let node;
+                while ((node = walker.nextNode())) {
+                    if (node.textContent && node.textContent.trim().includes(txt)) {
+                        let el = node.parentElement;
+                        for (let i = 0; i < 5 && el; i++) {
+                            const inp = el.querySelector('input[type="checkbox"], input[type="radio"]');
+                            if (inp) return !!inp.checked;
+                            const cls = (el.className || '').toString();
+                            if (cls.includes('checked')) return true;
+                            if (el.getAttribute('aria-checked') === 'true') return true;
+                            el = el.parentElement;
+                        }
+                    }
+                }
+                return null;
+            }""",
+            label_text,
+        )
+    except Exception:
+        return None
+
+
+def _ensure_checkbox_state(page: Page, label_text: str, desired: bool) -> str:
+    """Ensure checkbox matching label_text matches desired boolean state."""
+    loc = page.locator(f"label.byte-checkbox:has-text('{label_text}')").first
+    try:
+        loc.scroll_into_view_if_needed(timeout=3000)
+    except Exception:
+        pass
+    current = _is_checked(page, label_text)
+    if current is None:
+        if desired:
+            loc.click(timeout=5000)
+            page.wait_for_timeout(400)
+            return "clicked"
+        return "unknown_left_untouched"
+    if current != desired:
+        loc.click(timeout=5000)
+        page.wait_for_timeout(400)
+        return f"toggled_to_{desired}"
+    return f"already_{desired}"
+
+
+def _close_stray_drawer(page: Page) -> None:
+    """Ensure no cover drawer mask remains open."""
+    try:
+        if page.locator(".byte-drawer-wrapper").count() > 0:
+            close_btn = page.locator(".byte-drawer-close-icon, .byte-drawer-wrapper button:has-text('取消')").first
+            if close_btn.is_visible(timeout=500):
+                close_btn.click(timeout=2000)
+                page.wait_for_timeout(500)
+    except Exception:
+        pass
+    try:
+        if page.locator(".byte-drawer-wrapper").count() > 0:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(500)
+    except Exception:
+        pass
+
+
+def _wait_and_click_drawer_confirm(page: Page, timeout_iters: int = 20) -> bool:
+    """Wait until the upload drawer's '确定' button is enabled and click it."""
+    page.wait_for_timeout(1500)
+    confirm_btn = page.locator('.byte-drawer-wrapper button:has-text("确定"):not([disabled])').last
+    for _ in range(timeout_iters):
+        try:
+            if confirm_btn.is_visible(timeout=400) and confirm_btn.is_enabled(timeout=400):
+                confirm_btn.click(timeout=3000)
+                page.wait_for_timeout(1200)
+                return True
+        except Exception:
+            pass
+        page.wait_for_timeout(1000)
+    return False
+
+
+def _upload_single_cover_via_upload_tab(page: Page, img_path: Path) -> bool:
+    """Switch to '上传图片' tab inside open drawer, upload one file, and click '确定'."""
+    upload_tab = page.locator('.byte-drawer-wrapper .byte-tabs-header-title:has-text("上传图片")').first
+    if upload_tab.is_visible(timeout=1500):
+        upload_tab.click(timeout=3000)
+        page.wait_for_timeout(800)
+
+    uploaded = False
+    file_input = page.locator('.byte-drawer-wrapper input[type="file"], input[type="file"]').last
+    if file_input.count() > 0:
+        file_input.set_input_files(str(img_path))
+        uploaded = True
+    else:
+        for sel in ['.byte-drawer-wrapper :text("点击上传")', '.byte-drawer-wrapper button:has-text("上传图片")']:
+            loc = page.locator(sel).first
+            try:
+                if loc.is_visible(timeout=1000):
+                    with page.expect_file_chooser(timeout=4000) as fc_info:
+                        loc.click(timeout=3000)
+                    fc_info.value.set_files(str(img_path))
+                    uploaded = True
+                    break
+            except Exception:
+                continue
+
+    if not uploaded:
+        return False
+
+    return _wait_and_click_drawer_confirm(page, timeout_iters=15)
+
+
+def _set_triple_covers(page: Page, cover_paths: list[Path]) -> int:
+    """Select triple-cover mode (or single if <3 images) and pick/upload cover images."""
+    use_triple = len(cover_paths) >= 3
+    mode_label = "三图" if use_triple else "单图"
+    target_count = 3 if use_triple else min(1, len(cover_paths))
+
+    radio = page.locator(f"label:has-text('{mode_label}')").first
+    radio.scroll_into_view_if_needed(timeout=5000)
+    radio.click(timeout=5000)
+    page.wait_for_timeout(1000)
+
+    if target_count == 0:
+        return 0
+
+    existing_covers = page.locator('.article-cover-images img[alt="cover"]').count()
+    if existing_covers >= target_count:
+        return existing_covers
+
+    # Open the cover drawer once via the first "+" slot
+    slot_loc = page.locator('[class*="article-cover-add"], [class*="cover"] [class*="add"], [class*="cover"] [class*="plus"]').first
+    slot_loc.scroll_into_view_if_needed(timeout=3000)
+    slot_loc.click(timeout=5000)
+    page.wait_for_timeout(1200)
+
+    # Prefer picking directly from "正文图片" tab (all body images are already on Toutiao CDN and multi-selectable!)
+    body_items = page.locator('.byte-drawer-wrapper .resource-item-txt')
+    body_count = body_items.count()
+    if body_count >= target_count:
+        for i in range(target_count):
+            body_items.nth(i).click(timeout=3000)
+            page.wait_for_timeout(300)
+        confirm_btn = page.locator('.byte-drawer-wrapper button:has-text("确定"):not([disabled])').last
+        confirm_btn.wait_for(state="visible", timeout=5000)
+        confirm_btn.click(timeout=5000)
+        page.wait_for_timeout(1500)
+        _close_stray_drawer(page)
+        return target_count
+
+    # Fallback: upload local files slot-by-slot via "上传图片" tab
+    filled = existing_covers
+    for idx in range(existing_covers, target_count):
+        if idx > existing_covers:
+            next_slot = page.locator('[class*="article-cover-add"], [class*="cover"] [class*="add"], [class*="cover"] [class*="plus"]').first
+            if not next_slot.is_visible(timeout=2000):
+                break
+            next_slot.click(timeout=3000)
+            page.wait_for_timeout(1000)
+        if _upload_single_cover_via_upload_tab(page, cover_paths[idx]):
+            filled += 1
+        _close_stray_drawer(page)
+    return filled
+
+
+def run_login(profile_dir: Path) -> int:
+    """Open visible Chrome so user can scan QR code and persist mp.toutiao.com session."""
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(profile_dir),
+            channel="chrome",
+            headless=False,
+            viewport={"width": 1280, "height": 860},
+        )
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30000)
+        print("请在弹出的 Chrome 窗口中扫码登录今日头条创作者后台（最多等待 5 分钟）...")
+        try:
+            page.wait_for_url(
+                lambda url: DASHBOARD_SUBSTR in url and "/auth/" not in url,
+                timeout=300_000,
+            )
+            page.wait_for_timeout(2000)
+            print(f"登录成功！会话已保存至：{profile_dir}")
+            return 0
+        except PlaywrightTimeoutError:
+            print("ERROR: 登录超时（5 分钟内未检测到跳转后台）。", file=sys.stderr)
+            return 1
+        finally:
+            ctx.close()
+
+
+def _format_inline_md(text: str) -> str:
+    """Convert minimal inline Markdown (**bold**, `code`) to escaped HTML."""
+    escaped = html.escape(text)
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"`([^`]+)`", r"\1", escaped)
+    return escaped
+
+
+def _markdown_to_editor_segments(md_text: str, md_dir: Path) -> list[tuple[str, str]]:
+    """Split article Markdown (excluding H1 title) into ordered ('html'|'image', payload) segments."""
+    segments: list[tuple[str, str]] = []
+    html_parts: list[str] = []
+    list_items: list[str] = []
+    quote_lines: list[str] = []
+    skipped_h1 = False
+
+    def _flush_list() -> None:
+        if list_items:
+            html_parts.append("<ul>" + "".join(list_items) + "</ul>")
+            list_items.clear()
+
+    def _flush_quote() -> None:
+        if quote_lines:
+            html_parts.append("<blockquote>" + "".join(f"<p>{q}</p>" for q in quote_lines) + "</blockquote>")
+            quote_lines.clear()
+
+    def _flush_html() -> None:
+        _flush_list()
+        _flush_quote()
+        if html_parts:
+            segments.append(("html", "".join(html_parts)))
+            html_parts.clear()
+
+    img_line_re = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)$")
+    cleaned_md = re.sub(r"<!--.*?-->", "", md_text, flags=re.DOTALL)
+    for raw_line in cleaned_md.splitlines():
+        line = raw_line.strip()
+        if not line:
+            _flush_list()
+            _flush_quote()
+            continue
+        if not skipped_h1 and re.match(r"^#\s+.+$", line):
+            skipped_h1 = True
+            continue
+        img_m = img_line_re.match(line)
+        if img_m:
+            ref = img_m.group(2).strip()
+            resolved = (md_dir / ref).resolve()
+            if resolved.exists():
+                _flush_html()
+                segments.append(("image", str(resolved)))
+            continue
+        heading_m = re.match(r"^(#{2,4})\s+(.+)$", line)
+        if heading_m:
+            _flush_list()
+            _flush_quote()
+            html_parts.append(f"<h3>{_format_inline_md(heading_m.group(2).strip())}</h3>")
+            continue
+        if line.startswith(">"):
+            _flush_list()
+            q_body = re.sub(r"^>\s*", "", line)
+            if q_body:
+                quote_lines.append(_format_inline_md(q_body))
+            continue
+        _flush_quote()
+        list_m = re.match(r"^[-*]\s+(.+)$", line)
+        if list_m:
+            list_items.append(f"<li>{_format_inline_md(list_m.group(1).strip())}</li>")
+            continue
+        _flush_list()
+        html_parts.append(f"<p>{_format_inline_md(line)}</p>")
+
+    _flush_html()
+    return segments
+
+
+def _focus_editor_end(page: Page) -> None:
+    """Place caret at the end of Toutiao's ProseMirror editor."""
+    page.evaluate(
+        """() => {
+            const ed = document.querySelector("div.ProseMirror");
+            if (!ed) return;
+            ed.focus();
+            const range = document.createRange();
+            range.selectNodeContents(ed);
+            range.collapse(false);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+        }"""
+    )
+
+
+def _paste_html_chunk(page: Page, html_chunk: str) -> None:
+    """Paste an HTML fragment into ProseMirror at the end of the document."""
+    _focus_editor_end(page)
+    plain_text = re.sub(r"<[^>]+>", "", html_chunk)
+    page.evaluate(
+        """({ htmlStr, textStr }) => {
+            const ed = document.querySelector("div.ProseMirror");
+            if (!ed) return;
+            const dt = new DataTransfer();
+            dt.setData("text/html", htmlStr);
+            dt.setData("text/plain", textStr);
+            ed.dispatchEvent(new ClipboardEvent("paste", {
+                clipboardData: dt,
+                bubbles: true,
+                cancelable: true,
+            }));
+        }""",
+        {"htmlStr": html_chunk, "textStr": plain_text},
+    )
+    page.wait_for_timeout(350)
+
+
+def _insert_editor_image(page: Page, img_path: Path) -> bool:
+    """Upload and insert one local image into ProseMirror via the toolbar image drawer."""
+    _focus_editor_end(page)
+    before_count = page.locator("div.ProseMirror img").count()
+    img_btn = page.locator(".syl-toolbar-tool.image.static button").first
+    img_btn.click(timeout=5000)
+    page.wait_for_timeout(1000)
+
+    fi = page.locator('.byte-drawer-wrapper input[type="file"]').first
+    fi.set_input_files(str(img_path))
+    ok = _wait_and_click_drawer_confirm(page, timeout_iters=25)
+    _close_stray_drawer(page)
+    if not ok:
+        return False
+
+    for _ in range(15):
+        if page.locator("div.ProseMirror img").count() > before_count:
+            break
+        page.wait_for_timeout(400)
+    page.wait_for_timeout(500)
+    return page.locator("div.ProseMirror img").count() > before_count
+
+
+def _collect_error_toasts(page: Page) -> list[str]:
+    """Return any visible error/warning toast texts on the Toutiao editor page."""
+    try:
+        texts = page.evaluate(
+            """() => Array.from(
+                document.querySelectorAll('.byte-message, .byte-message-notice, [role="alert"]')
+            ).map(el => (el.innerText || '').trim()).filter(Boolean)"""
+        )
+        bad_keywords = ("失败", "错误", "异常", "频繁", "受限", "拦截", "无法")
+        return [t for t in texts if any(k in t for k in bad_keywords)]
+    except Exception:
+        return []
+
+
+def _attach_publish_api_tracker(page: Page) -> list[dict]:
+    """Listen to /mp/agw/article/publish responses and record parsed JSON payloads."""
+    records: list[dict] = []
+
+    def _on_response(resp) -> None:
+        if "/mp/agw/article/publish" not in resp.url:
+            return
+        try:
+            data = resp.json()
+        except Exception:
+            return
+        post_data = ""
+        try:
+            post_data = resp.request.post_data or ""
+        except Exception:
+            pass
+        is_publish_submit = "save=1" in post_data
+        records.append(
+            {
+                "http_status": resp.status,
+                "code": data.get("code"),
+                "err_no": data.get("err_no"),
+                "message": data.get("message") or data.get("reason") or "",
+                "pgc_id": (data.get("data") or {}).get("pgc_id") if isinstance(data.get("data"), dict) else None,
+                "is_publish_submit": is_publish_submit,
+            }
+        )
+
+    page.on("response", _on_response)
+    return records
+
+
+def _finalize_open_editor_page(
+    page: Page,
+    cover_paths: list[Path],
+    settle_seconds: int = 10,
+    publish: bool = True,
+    screenshot_path: Path | None = None,
+    api_records: list[dict] | None = None,
+) -> dict:
+    """Set triple covers, keep '头条首发' unchecked, check '引用AI', wait settle_seconds, and publish."""
+    if api_records is None:
+        api_records = _attach_publish_api_tracker(page)
+
+    filled_covers = _set_triple_covers(page, cover_paths)
+    page.wait_for_timeout(800)
+
+    # 1. 不勾选「头条首发」
+    first_publish_state = _ensure_checkbox_state(page, "头条首发", desired=False)
+    # 2. 作品声明勾选「引用AI」
+    declaration_state = _ensure_checkbox_state(page, "引用AI", desired=True)
+
+    if screenshot_path is not None:
+        page.screenshot(path=str(screenshot_path), full_page=True)
+
+    # 补好封面和声明后，在页面停留指定秒数（默认 10s）再点发布
+    if settle_seconds > 0:
+        print(f"封面与声明已就绪（填充封面 {filled_covers} 张），按要求页面停留 {settle_seconds} 秒...")
+        time.sleep(settle_seconds)
+
+    toasts = _collect_error_toasts(page)
+    last_err = next((r for r in reversed(api_records) if r.get("err_no") not in (0, None)), None)
+    last_ok = next((r for r in reversed(api_records) if r.get("err_no") == 0), None)
+
+    if not publish:
+        if last_err and not last_ok:
+            return {
+                "status": "SAVE_FAILED",
+                "url": page.url,
+                "filled_covers": filled_covers,
+                "first_publish": first_publish_state,
+                "declaration_ai": declaration_state,
+                "api_error": last_err,
+                "toasts": toasts,
+                "message": f"头条草稿自动保存失败（err_no={last_err.get('err_no')}: {last_err.get('message')}）",
+            }
+        return {
+            "status": "DRAFT_FINALIZED",
+            "url": page.url,
+            "filled_covers": filled_covers,
+            "first_publish": first_publish_state,
+            "declaration_ai": declaration_state,
+            "pgc_id": last_ok.get("pgc_id") if last_ok else None,
+        }
+
+    _dismiss_overlays(page)
+    preview_btn = page.locator('button:has-text("预览并发布")').first
+    preview_btn.scroll_into_view_if_needed(timeout=5000)
+    preview_btn.click(timeout=10000)
+    page.wait_for_timeout(3000)
+
+    pre_submit_count = len(api_records)
+    confirm_clicked = False
+    confirm_pub = page.locator('button:has-text("确认发布")').last
+    if confirm_pub.count() > 0 and confirm_pub.is_visible(timeout=4000):
+        # Wait up to 6s in case draft save is still in flight and button is temporarily disabled
+        for _ in range(12):
+            cls = confirm_pub.get_attribute("class") or ""
+            disabled_attr = confirm_pub.get_attribute("disabled")
+            if "disabled" not in cls and disabled_attr is None:
+                break
+            page.wait_for_timeout(500)
+        cls = confirm_pub.get_attribute("class") or ""
+        disabled_attr = confirm_pub.get_attribute("disabled")
+        if "disabled" not in cls and disabled_attr is None:
+            confirm_pub.click(timeout=10000)
+            confirm_clicked = True
+    else:
+        modal_pub = page.locator('.byte-modal-wrapper button:has-text("发布"), .byte-drawer-wrapper button:has-text("发布")').last
+        if modal_pub.count() > 0 and modal_pub.is_visible(timeout=2000):
+            modal_pub.click(timeout=10000)
+            confirm_clicked = True
+    page.wait_for_timeout(2000)
+
+    # Handle optional secondary confirmation modal
+    try:
+        sec_confirm = page.locator('.byte-modal-wrapper button:has-text("确定"), .byte-modal-wrapper button:has-text("确认")').last
+        if sec_confirm.is_visible(timeout=2000):
+            sec_confirm.click(timeout=5000)
+    except Exception:
+        pass
+
+    # Wait up to 10s for redirect away from /graphic/publish or a clean publish response
+    for _ in range(20):
+        if "/graphic/publish" not in page.url:
+            break
+        page.wait_for_timeout(500)
+
+    if screenshot_path is not None:
+        post_shot = screenshot_path.with_name(screenshot_path.stem + "-after" + screenshot_path.suffix)
+        page.screenshot(path=str(post_shot), full_page=True)
+
+    toasts = _collect_error_toasts(page)
+    post_records = api_records[pre_submit_count:]
+    any_err = next((r for r in reversed(api_records) if r.get("err_no") not in (0, None)), None)
+    submit_ok = next(
+        (r for r in reversed(post_records) if r.get("err_no") == 0 and r.get("pgc_id") not in (None, "", "0")),
+        None,
+    )
+    redirected = "/graphic/publish" not in page.url
+
+    if not redirected and not submit_ok:
+        reason_parts = []
+        if not confirm_clicked:
+            reason_parts.append("「确认发布」按钮处于禁用状态未能点击（通常因草稿保存失败）")
+        if any_err:
+            reason_parts.append(f"接口返回 err_no={any_err.get('err_no')} ({any_err.get('message')})")
+        if toasts:
+            reason_parts.append(f"页面提示：{', '.join(toasts)}")
+        if not reason_parts:
+            reason_parts.append(f"点击发布后页面未跳转且未收到成功响应（当前 URL: {page.url}）")
+        return {
+            "status": "PUBLISH_FAILED",
+            "url": page.url,
+            "filled_covers": filled_covers,
+            "first_publish": first_publish_state,
+            "declaration_ai": declaration_state,
+            "confirm_clicked": confirm_clicked,
+            "api_error": any_err,
+            "toasts": toasts,
+            "message": "；".join(reason_parts),
+        }
+
+    return {
+        "status": "PUBLISHED",
+        "url": page.url,
+        "filled_covers": filled_covers,
+        "first_publish": first_publish_state,
+        "declaration_ai": declaration_state,
+        "pgc_id": submit_ok.get("pgc_id") if submit_ok else None,
+    }
+
+
+def _open_authorized_editor(
+    p,
+    target_url: str,
+    profile_dir: Path,
+    headless: bool,
+):
+    """Launch persistent Chrome context and navigate to target Toutiao editor URL."""
+    ctx = p.chromium.launch_persistent_context(
+        user_data_dir=str(profile_dir),
+        channel="chrome",
+        headless=headless,
+        viewport={"width": 1360, "height": 900},
+    )
+    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_timeout(3000)
+    return ctx, page
+
+
+def finalize_draft(
+    draft_url: str,
+    cover_paths: list[Path],
+    profile_dir: Path,
+    settle_seconds: int = 10,
+    publish: bool = True,
+    headless: bool = False,
+    screenshot_path: Path | None = None,
+) -> dict:
+    """Open draft URL, set triple covers, keep '头条首发' unchecked, check '引用AI', wait 10s, and publish."""
+    if not profile_dir.exists():
+        return {
+            "status": "LOGIN_REQUIRED",
+            "message": f"未找到头条 Playwright 登录态目录：{profile_dir}，请先运行 --login 扫码登录一次。",
+        }
+
+    with sync_playwright() as p:
+        ctx, page = _open_authorized_editor(p, draft_url, profile_dir, headless)
+        try:
+            if "/auth/" in page.url or "login" in page.url.lower():
+                return {
+                    "status": "LOGIN_REQUIRED",
+                    "url": page.url,
+                    "message": "头条登录态已过期或未登录，请运行 --login 重新扫码登录。",
+                }
+
+            api_records = _attach_publish_api_tracker(page)
+            _dismiss_overlays(page)
+            page.wait_for_selector('[contenteditable="true"]', timeout=15000)
+            page.wait_for_timeout(1000)
+            return _finalize_open_editor_page(
+                page=page,
+                cover_paths=cover_paths,
+                settle_seconds=settle_seconds,
+                publish=publish,
+                screenshot_path=screenshot_path,
+                api_records=api_records,
+            )
+        finally:
+            ctx.close()
+
+
+def publish_from_markdown(
+    md_path: Path,
+    title: str,
+    cover_paths: list[Path],
+    profile_dir: Path,
+    settle_seconds: int = 10,
+    publish: bool = True,
+    headless: bool = False,
+    screenshot_path: Path | None = None,
+) -> dict:
+    """Create a fresh Toutiao article directly in Playwright from Markdown, upload images, and publish."""
+    if not profile_dir.exists():
+        return {
+            "status": "LOGIN_REQUIRED",
+            "message": f"未找到头条 Playwright 登录态目录：{profile_dir}，请先运行 --login 扫码登录一次。",
+        }
+
+    md_text = md_path.read_text(encoding="utf-8")
+    segments = _markdown_to_editor_segments(md_text, md_path.parent)
+
+    with sync_playwright() as p:
+        ctx, page = _open_authorized_editor(p, PUBLISH_URL, profile_dir, headless)
+        try:
+            if "/auth/" in page.url or "login" in page.url.lower():
+                return {
+                    "status": "LOGIN_REQUIRED",
+                    "url": page.url,
+                    "message": "头条登录态已过期或未登录，请运行 --login 重新扫码登录。",
+                }
+
+            api_records = _attach_publish_api_tracker(page)
+            _dismiss_overlays(page)
+            page.wait_for_selector("div.ProseMirror", timeout=15000)
+            page.wait_for_timeout(1000)
+
+            title_box = page.locator('textarea[placeholder*="请输入文章标题"]').first
+            title_box.click(timeout=5000)
+            title_box.fill(title[:30] if len(title) > 30 else title)
+            page.wait_for_timeout(400)
+
+            page.locator("div.ProseMirror").first.click(timeout=5000)
+            page.wait_for_timeout(300)
+
+            uploaded_images = 0
+            for kind, payload in segments:
+                if kind == "html":
+                    _paste_html_chunk(page, payload)
+                elif kind == "image":
+                    if _insert_editor_image(page, Path(payload)):
+                        uploaded_images += 1
+                    else:
+                        return {
+                            "status": "IMAGE_UPLOAD_FAILED",
+                            "url": page.url,
+                            "message": f"正文图片上传失败：{payload}",
+                        }
+
+            page.wait_for_timeout(1500)
+            result = _finalize_open_editor_page(
+                page=page,
+                cover_paths=cover_paths,
+                settle_seconds=settle_seconds,
+                publish=publish,
+                screenshot_path=screenshot_path,
+                api_records=api_records,
+            )
+            result["uploaded_body_images"] = uploaded_images
+            result["mode"] = "playwright_direct"
+            return result
+        finally:
+            ctx.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Finalize Toutiao draft covers, declaration, 10s settle, and publish.")
+    parser.add_argument("--login", action="store_true", help="Open Chrome for one-time Toutiao QR login.")
+    parser.add_argument("--draft-url", default=None, help="Toutiao draft URL (?pgc_id=...).")
+    parser.add_argument("--md", type=Path, default=None, help="Directly publish a local Markdown file via Playwright.")
+    parser.add_argument("--title", default=None, help="Optional title override when using --md.")
+    parser.add_argument("--covers", nargs="*", default=[], help="Cover image paths (3 images for triple cover).")
+    parser.add_argument("--profile-dir", type=Path, default=DEFAULT_PROFILE_DIR)
+    parser.add_argument("--settle-seconds", type=int, default=10, help="Seconds to wait after setting covers before publish (default: 10).")
+    parser.add_argument("--draft-only", action="store_true", help="Set covers and declaration, wait 10s, but do not click Publish.")
+    parser.add_argument("--headless", action="store_true", help="Run Chrome headlessly.")
+    parser.add_argument("--screenshot", type=Path, default=None, help="Optional full-page screenshot path before publish.")
+    args = parser.parse_args()
+
+    if args.login:
+        return run_login(args.profile_dir)
+
+    cover_paths = [Path(p).resolve() for p in args.covers if Path(p).exists()]
+    if args.md:
+        md_path = args.md.resolve()
+        title = (args.title or "").strip()
+        if not title:
+            for line in md_path.read_text(encoding="utf-8").splitlines():
+                m = re.match(r"^#\s+(.+)$", line.strip())
+                if m:
+                    title = m.group(1).strip()
+                    break
+        result = publish_from_markdown(
+            md_path=md_path,
+            title=title or md_path.stem,
+            cover_paths=cover_paths,
+            profile_dir=args.profile_dir,
+            settle_seconds=args.settle_seconds,
+            publish=not args.draft_only,
+            headless=args.headless,
+            screenshot_path=args.screenshot,
+        )
+    elif args.draft_url:
+        result = finalize_draft(
+            draft_url=args.draft_url,
+            cover_paths=cover_paths,
+            profile_dir=args.profile_dir,
+            settle_seconds=args.settle_seconds,
+            publish=not args.draft_only,
+            headless=args.headless,
+            screenshot_path=args.screenshot,
+        )
+    else:
+        print("ERROR: Must pass --draft-url, --md, or --login.", file=sys.stderr)
+        return 1
+
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if result.get("status") == "LOGIN_REQUIRED":
+        return 2
+    if result.get("status") in ("PUBLISHED", "DRAFT_FINALIZED"):
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

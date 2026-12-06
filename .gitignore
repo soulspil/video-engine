@@ -1,0 +1,37 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*cookies*.json
+
+# Nested third-party repository (contains its own .git, .venv, and cookies)
+social-auto-upload/
+
+# Python & Node environments / caches
+.venv/
+.venv-mlx/
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.tts_cache/
+
+# Large media assets, rendered outputs, and local binaries
+public/
+static_bank.zip
+bin/realesrgan/
+out/
+dist/
+build/
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.zip
+*.tar.gz
+
+# OS & editor files
+.DS_Store
+*.swp
+.idea/
+.vscode/

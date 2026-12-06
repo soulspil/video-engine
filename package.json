@@ -1,0 +1,33 @@
+{
+  "name": "tech-video-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reusable Remotion / FFmpeg short-video rendering engine for Tech Watchtower",
+  "scripts": {
+    "remotion:studio": "remotion studio",
+    "remotion:render": "remotion render",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/bundler": "^4.0.0",
+    "@remotion/cli": "^4.0.0",
+    "@remotion/lottie": "^4.0.544",
+    "@remotion/motion-blur": "4.0.544",
+    "@remotion/noise": "4.0.544",
+    "@remotion/paths": "4.0.544",
+    "@remotion/renderer": "^4.0.0",
+    "@remotion/shapes": "4.0.544",
+    "@remotion/tailwind-v4": "^4.0.544",
+    "@remotion/transitions": "4.0.544",
+    "lottie-web": "^5.13.0",
+    "lucide-react": "^1.76.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.31",
+    "@types/react-dom": "^18.3.7",
+    "typescript": "^5.9.3"
+  }
+}
