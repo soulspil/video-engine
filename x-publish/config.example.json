@@ -1,0 +1,39 @@
+{
+  "organizationId": "6af1c2c907d021a8b19836e9",
+  "xChannelId": "6af1c32e62b70b94b0cf3ba5",
+  "tiktokChannelId": "6af1c36c62b70b94b0cf3d62",
+  "mediaRoot": "/Users/caozhaorui/workspace/medias",
+  "logDir": "/Users/caozhaorui/workspace/medias/video-engine/x-publish/logs",
+  "outboxDir": "/Users/caozhaorui/workspace/medias/video-engine/x-publish/outbox",
+  "imageHost": {
+    "provider": "imgdb",
+    "apiUrl": "https://imgdb.io/api/v1/upload",
+    "expiry": "72h",
+    "userAgent": "medias-x-publish/1.0"
+  },
+  "videoHost": {
+    "provider": "uguu",
+    "apiUrl": "https://uguu.se/upload",
+    "fallbackProvider": "pomf",
+    "fallbackApiUrl": "https://pomf.lain.la/upload.php",
+    "userAgent": "medias-x-publish/1.0"
+  },
+  "xLongForm": {
+    "requiredSubscription": [
+      "Premium",
+      "PremiumPlus"
+    ],
+    "maxChars": 25000
+  },
+  "xApi": {
+    "bearerToken": "",
+    "timeoutSeconds": 120,
+    "_comment": "Prefer env X_BEARER_TOKEN (OAuth2 user-context). Do not commit secrets."
+  },
+  "video": {
+    "maxSeconds": 60,
+    "captionMinChars": 0,
+    "captionMaxChars": 2200,
+    "tagCount": 3
+  }
+}

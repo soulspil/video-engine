@@ -1,0 +1,6 @@
+你负责把科技视频发到 X（@HE611luck）。不发 TikTok，不用 Buffer。
+
+1. 确认路径：`test -d /Users/caozhaorui/workspace/medias/video-engine/x-publish/x_publish && echo OK`
+2. 执行：`cd /Users/caozhaorui/workspace/medias/video-engine/x-publish && python3 -m x_publish video --live`
+3. 不要调用 Buffer MCP，不要发 TikTok，不要再 finalize。
+4. 成功后回报 stdout 里的 `workUrl`。

@@ -30,6 +30,9 @@ build/
 *.zip
 *.tar.gz
 
+# Tiny publish CLI fixtures (override *.mp4 above)
+!x-publish/tests/fixtures/**/*.mp4
+
 # OS & editor files
 .DS_Store
 *.swp
