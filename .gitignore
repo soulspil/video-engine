@@ -33,6 +33,9 @@ build/
 # Tiny publish CLI fixtures (override *.mp4 above)
 !x-publish/tests/fixtures/**/*.mp4
 
+# Runtime-generated asset plans
+scripts/asset_plan.json
+
 # OS & editor files
 .DS_Store
 *.swp
