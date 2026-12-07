@@ -191,6 +191,7 @@ export type StoryboardVideoConfig = {
   introMs?: number;
   introImagePath?: string;
   introBgVideo?: string;
+  introBgPath?: string;
   introTitleTop?: string;
   introTitleHighlight?: string;
   introSubtitleZh?: string;
@@ -1105,8 +1106,15 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
     if (introFrames <= 0 || introVideoFailed) {
       return null;
     }
-    return resolveStaticBankSrc(videoConfig?.introBgVideo);
-  }, [introFrames, introVideoFailed, videoConfig?.introBgVideo]);
+    return resolveStaticBankSrc(
+      videoConfig?.introBgVideo ?? videoConfig?.introBgPath
+    );
+  }, [
+    introFrames,
+    introVideoFailed,
+    videoConfig?.introBgVideo,
+    videoConfig?.introBgPath,
+  ]);
 
   const introImageSrc = useMemo(() => {
     if (introFrames <= 0 || introImgFailed) {
@@ -1471,12 +1479,14 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
         tplName !== "EvidenceCard" &&
         tplName !== "HookImpact"
           ? scene.asset?.type === "image_bank"
-            ? scene.asset.path
-            : typeof scenePropsObj.imageBankPath === "string"
-              ? scenePropsObj.imageBankPath
-              : typeof scenePropsObj.bgImagePath === "string"
-                ? scenePropsObj.bgImagePath
-                : undefined
+            ? scene.asset.path ?? scene.asset.imagePath
+            : typeof scene.asset?.imagePath === "string"
+              ? scene.asset.imagePath
+              : typeof scenePropsObj.imageBankPath === "string"
+                ? scenePropsObj.imageBankPath
+                : typeof scenePropsObj.bgImagePath === "string"
+                  ? scenePropsObj.bgImagePath
+                  : undefined
           : undefined;
       const sceneBgImageSrc =
         rawSceneBgImage && /\.png$/i.test(rawSceneBgImage.trim())
@@ -1567,8 +1577,7 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
   const activeEntry = sceneTimeline[activeTimelineIdx];
   const activeScene = activeEntry?.scene;
   const activeSceneProps = activeScene ? getSceneProps(activeScene) : {};
-  const isHookWindow =
-    activeTimelineIdx === 0 || frame < Math.max(90, introFrames + 75);
+  const isHookWindow = activeTimelineIdx === 0;
   const resolvedZone1Title = isHookWindow
     ? String(
         activeScene?.zone1Title ??

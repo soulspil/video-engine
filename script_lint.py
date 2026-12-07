@@ -787,10 +787,10 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
     if breath_pause_count == 0 and not raw_mode:
         warnings.append("缺少 [留白0.4秒...] 画面喘息点标注，建议在核心动效爆发处插入 0.4 秒呼吸留白。")
 
-    # Estimate duration at 4.85 syllables/sec (v2.1 4.2-5.5 chars/s target) + 0.3s per breath/scene pause + 0.5s intro
+    # Estimate duration at 4.55 syllables/sec (mlx_clone 4.65-4.75 net cps target) + 0.3s per breath/scene pause + 0.5s intro
     effective_pauses = breath_pause_count if breath_pause_count > 0 else max(0, cue_count - 1)
     est_speech_s = (
-        (total_syllables / 4.85)
+        (total_syllables / 4.55)
         + (0.3 * effective_pauses)
         + (0.04 * max(0, len(display_lines) - 1))
     )
@@ -1458,7 +1458,7 @@ def main() -> int:
                 f"PolyphoneMarks: {m['polyphone_marks']}(unmarked:{m['unmarked_polyphones']}) | "
                 f"Chars(clean/all): {m['chars_no_punct']}/{m['chars_with_punct']} | "
                 f"Pace: {m['chars_per_sec']}字/s | Syllables: {m['syllables']} | "
-                f"Est Duration(4.25 syl/s+pauses+0.5s intro): {m['est_total_seconds_1_25x']}s"
+                f"Est Duration(4.55 syl/s+pauses+0.5s intro): {m['est_total_seconds_1_25x']}s"
             )
         if result["errors"]:
             print("\n[ERRORS - 必须修正]")

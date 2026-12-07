@@ -183,9 +183,9 @@ def _estimate_chinese_duration_sec(
     syllables = _count_spoken_syllables_for_duration(text)
     comma_pauses = len(re.findall(r"[，、,;；:：]", text))
     end_pauses = len(re.findall(r"[。！？.!?]", text))
-    # Generate near reference voice's natural pace (~5.4-5.7 syl/s) to avoid Flow-Matching mid-word splits,
-    # then use gentle atempo (~0.91) to settle final listening speed to ~4.7-5.0 chars/s.
-    effective_cps = max(4.8, min(5.65, float(ref_cps) * 0.90)) * max(0.5, speed)
+    # Generate near reference voice's natural pace (~5.1-5.3 syl/s) to avoid Flow-Matching mid-word splits,
+    # then use gentle atempo (~0.88) to settle final listening speed to ~4.65-4.75 chars/s.
+    effective_cps = max(4.8, min(5.30, float(ref_cps) * 0.90)) * max(0.5, speed)
     est = (syllables / effective_cps) + comma_pauses * 0.10 + end_pauses * 0.16 + 0.25
     return max(1.4, round(est, 3))
 

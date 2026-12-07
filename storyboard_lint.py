@@ -285,7 +285,29 @@ class Linter:
                         "$.videoConfig.platformPreset",
                         f"非法字幕预设 '{platform_preset}'，仅允许: {sorted(ALLOWED_PLATFORM_PRESETS)}（v2.1 标准纯中文硬字幕+en.srt 请设为 'zh-only'）",
                     )
+            if "introBgPath" in vc:
+                self.error(
+                    "$.videoConfig.introBgPath",
+                    "非法字段 introBgPath（渲染层主字段为 introBgVideo），请改用 introBgVideo",
+                )
+            intro_ms = vc.get("introMs")
+            if isinstance(intro_ms, bool) or not isinstance(intro_ms, (int, float)) or intro_ms < 300:
+                self.error(
+                    "$.videoConfig.introMs",
+                    "必须显式配置 videoConfig.introMs（推荐 500，最低 >=300）以保留片头动态缓冲，避免第 0 帧直接开口",
+                )
             intro_bg_video = vc.get("introBgVideo")
+            if (
+                not isinstance(intro_ms, bool)
+                and isinstance(intro_ms, (int, float))
+                and intro_ms > 0
+                and not intro_bg_video
+                and not vc.get("introImagePath")
+            ):
+                self.error(
+                    "$.videoConfig",
+                    "已开启 introMs > 0 时必须配置有效的 introBgVideo（推荐 static_bank/intro_bg/*.mp4）或 introImagePath",
+                )
             if intro_bg_video is not None:
                 if not isinstance(intro_bg_video, str) or not intro_bg_video.strip():
                     self.error("$.videoConfig.introBgVideo", "introBgVideo 必须为非空字符串路径")
@@ -338,6 +360,8 @@ class Linter:
         scene_visual_entries: list[tuple[str, list[tuple[str, str]]]] = []
         used_image_bank_paths: dict[str, str] = {}
         prev_used_image_bank = False
+        mid_has_image_bank = False
+        mid_has_visual_asset = False
 
         for idx, scene in enumerate(scenes):
             prefix = f"$.scenes[{idx}]"
@@ -638,6 +662,22 @@ class Linter:
                 prev_used_image_bank = True
             else:
                 prev_used_image_bank = False
+
+            if 0 < idx < len(scenes) - 1:
+                if scene_image_bank_path is not None:
+                    mid_has_image_bank = True
+                    mid_has_visual_asset = True
+                elif tpl in ("DocZoomFocus", "EvidenceCard"):
+                    mid_has_visual_asset = True
+                elif isinstance(asset, dict) and asset.get("type") == "broll_video":
+                    mid_has_visual_asset = True
+                else:
+                    _tp = scene.get("templateProps") if isinstance(scene.get("templateProps"), dict) else scene.get("props")
+                    if isinstance(_tp, dict) and (
+                        _tp.get("brollVideoPath")
+                        or (tpl == "VisualMetaphor" and _tp.get("metaphorType") == "dark_collage")
+                    ):
+                        mid_has_visual_asset = True
 
             if tpl == "VisualMetaphor":
                 tprops = scene.get("templateProps") if isinstance(scene.get("templateProps"), dict) else scene.get("props")
@@ -961,6 +1001,18 @@ class Linter:
                 "$.scenes",
                 f"全片至少包含 2 个非列表类高密度组件（HeroMetric/EvidenceCard/TerminalLog/DiagramFlow/DataTrendChart/VisualMetaphor/ChatDemo/DocZoomFocus），当前仅 {high_density_count} 个",
             )
+
+        if len(scenes) >= 3:
+            if not mid_has_visual_asset:
+                self.error(
+                    "$.scenes",
+                    "中段场景（scenes[1:-1]）既无 image_bank 竖屏配图，也无 broll_video / dark_collage / 实证截图（DocZoomFocus/EvidenceCard），严禁全片仅用纯代码文字卡片",
+                )
+            elif not mid_has_image_bank:
+                self.warn(
+                    "$.scenes",
+                    "中段场景（scenes[1:-1]）尚未使用 image_bank 竖屏配图；建议核查 static_bank/manifest.json（含 vimg_33~40 通用图），优先挂在 VisualMetaphor 或 HeroMetric/DiagramFlow 与动态组件混排",
+                )
 
         full_narration = "".join(all_narrations)
         full_display_narration = strip_polyphone_marks(full_narration)

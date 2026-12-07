@@ -64,7 +64,7 @@ DEFAULT_VOICE_REF_DIR = Path(
 DEFAULT_MLX_PYTHON = SCRIPT_DIR / ".venv-mlx" / "bin" / "python3"
 DEFAULT_MLX_WORKER = SCRIPT_DIR / "mlx_tts_worker.py"
 DEFAULT_MLX_SPEED = float(os.environ.get("AUDIO_MLX_SPEED") or "1.0")
-DEFAULT_MLX_ATEMPO = float(os.environ.get("AUDIO_MLX_ATEMPO") or "0.91")
+DEFAULT_MLX_ATEMPO = float(os.environ.get("AUDIO_MLX_ATEMPO") or "0.88")
 DEFAULT_MLX_STEPS = int(os.environ.get("AUDIO_MLX_STEPS") or "12")
 DEFAULT_INTRO_MS = 500
 DEFAULT_STORYBOARD_INTRO_MS = 0
@@ -594,7 +594,7 @@ def _mlx_scene_cache_key(
     atempo: float,
     steps: int = DEFAULT_MLX_STEPS,
 ) -> str:
-    payload = f"mlx_clone_v24|{ref_hash}|{speed:.3f}|{atempo:.3f}|{steps}|{scene_tts_text}"
+    payload = f"mlx_clone_v25|{ref_hash}|{speed:.3f}|{atempo:.3f}|{steps}|{scene_tts_text}"
     return hashlib.md5(payload.encode("utf-8")).hexdigest()
 
 
