@@ -23,6 +23,7 @@ Default mode is read-only audit. Pass `--prune` to safely quarantine rejected fi
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import shutil
 import subprocess
@@ -37,6 +38,7 @@ VIDEO_ENGINE_DIR = Path(__file__).resolve().parent.parent
 PUBLIC_DIR = VIDEO_ENGINE_DIR / "public"
 STATIC_BANK_DIR = PUBLIC_DIR / "assets" / "static_bank"
 MANIFEST_PATH = STATIC_BANK_DIR / "manifest.json"
+REJECTED_HISTORY_PATH = STATIC_BANK_DIR / "rejected_history.json"
 ALL_BANKS = ("image_bank", "broll_bank", "intro_bg")
 VIDEO_BANKS = ("broll_bank", "intro_bg")
 
@@ -372,7 +374,15 @@ def audit_bank(
                 min_edge=args.min_edge,
             )
 
-        record = {"id": item.get("id"), "bank": bank, "path": rel_path, "full_path": str(full_path), **res}
+        record = {
+            "id": item.get("id"),
+            "bank": bank,
+            "path": rel_path,
+            "full_path": str(full_path),
+            "topic": item.get("topic", ""),
+            "source_episode": item.get("source_episode", ""),
+            **res,
+        }
         if res["ok"]:
             passed.append(record)
         else:
@@ -393,6 +403,81 @@ def audit_bank(
         "rejected": rejected,
         "orphans": orphans,
     }
+
+
+def _extract_reason_categories(reasons: list[str]) -> list[str]:
+    cats: list[str] = []
+    for r in reasons:
+        cat = r.split("(", 1)[0].split(":", 1)[0].strip()
+        if cat and cat not in cats:
+            cats.append(cat)
+    return cats
+
+
+def _update_rejected_history(results_by_bank: dict[str, dict[str, Any]]) -> None:
+    history: list[dict[str, Any]] = []
+    if REJECTED_HISTORY_PATH.is_file():
+        try:
+            data = json.loads(REJECTED_HISTORY_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("entries"), list):
+                history = data["entries"]
+        except Exception:
+            history = []
+
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    updated = 0
+    for bank, res in results_by_bank.items():
+        for rec in res["rejected"]:
+            topic = str(rec.get("topic") or "").strip()
+            src_ep = str(rec.get("source_episode") or "").strip()
+            asset_id = str(rec.get("id") or "").strip()
+            cats = _extract_reason_categories(rec.get("reasons") or [])
+
+            match = None
+            for existing in history:
+                if existing.get("bank") != bank:
+                    continue
+                if topic and str(existing.get("topic") or "").strip().lower() == topic.lower():
+                    match = existing
+                    break
+                if src_ep and str(existing.get("source_episode") or "").strip() == src_ep:
+                    match = existing
+                    break
+                if not topic and not src_ep and existing.get("last_id") == asset_id:
+                    match = existing
+                    break
+
+            if match is None:
+                history.append(
+                    {
+                        "bank": bank,
+                        "topic": topic,
+                        "source_episode": src_ep,
+                        "attempts": 1,
+                        "last_id": asset_id,
+                        "last_reasons": rec.get("reasons") or [],
+                        "all_categories": cats,
+                        "last_rejected_at": now,
+                    }
+                )
+            else:
+                match["attempts"] = int(match.get("attempts") or 0) + 1
+                match["last_id"] = asset_id
+                match["last_reasons"] = rec.get("reasons") or []
+                prev_cats = list(match.get("all_categories") or [])
+                for c in cats:
+                    if c not in prev_cats:
+                        prev_cats.append(c)
+                match["all_categories"] = prev_cats
+                match["last_rejected_at"] = now
+            updated += 1
+
+    if updated > 0:
+        REJECTED_HISTORY_PATH.write_text(
+            json.dumps({"updatedAt": now, "entries": history}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"[HISTORY] Recorded {updated} rejection(s) -> {REJECTED_HISTORY_PATH}")
 
 
 def main() -> int:
@@ -542,6 +627,7 @@ def main() -> int:
                     print(f"  [QUARANTINED ORPHAN] {bank}/{orph.name} -> {dst}")
 
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _update_rejected_history(results_by_bank)
         print(f"[PRUNED] Removed {pruned_total} entries from {manifest_path} (backup: {backup_path})")
     elif args.prune:
         print("[PRUNE] Nothing to prune; all audited assets passed.")

@@ -18,7 +18,9 @@ from typing import Any
 MEDIAS_DIR = Path("/Users/caozhaorui/workspace/medias")
 VIDEO_DIR = MEDIAS_DIR / "video"
 VIDEO_ENGINE_DIR = MEDIAS_DIR / "video-engine"
-MANIFEST_PATH = VIDEO_ENGINE_DIR / "public" / "assets" / "static_bank" / "manifest.json"
+STATIC_BANK_DIR = VIDEO_ENGINE_DIR / "public" / "assets" / "static_bank"
+MANIFEST_PATH = STATIC_BANK_DIR / "manifest.json"
+REJECTED_HISTORY_PATH = STATIC_BANK_DIR / "rejected_history.json"
 
 GENERIC_TAGS = {
     "AI实用派",
@@ -45,10 +47,51 @@ DARK_IMAGE_STYLE_SUFFIX = (
 )
 
 DARK_BROLL_STYLE_SUFFIX = (
-    "Seamless dark-charcoal (#1C1F26) abstract tech motion background, smooth subtle volumetric light trails "
-    "and floating geometric particles in electric blue (#3B82F6) and amber (#FFD60A), vertical 9:16 framing, "
-    "calm steady camera motion, zero text, zero watermarks."
+    "Dark obsidian (#1C1F26) 3D tech motion scene with a prominent luminous electric-blue (#3B82F6) and "
+    "warm-amber (#FFD60A) glowing geometric/hardware centerpiece in the middle 45% of the frame, actively "
+    "flowing neon light streams and drifting volumetric particles, smooth continuous camera dolly-in and "
+    "orbital sweep, vertical 9:16 framing, high contrast, zero text, zero watermarks."
 )
+
+# Diagnostic corrective prompt patches applied automatically on retry after audit rejection
+FAILURE_REFINEMENTS: dict[str, tuple[str, str]] = {
+    "too_bright": (
+        "Strictly dark obsidian studio backdrop (#12151C), deep low-key shadows in top and bottom 25%, NO white paper, NO bright desk, NO daylight.",
+        "white paper, bright table, daylight, bright background, overexposed, high-key lighting",
+    ),
+    "bright_top_safezone": (
+        "Keep the top 25% of the frame deep charcoal-black shadow for white title legibility.",
+        "bright top edge, white sky, overhead glare",
+    ),
+    "bright_bottom_safezone": (
+        "Keep the bottom 25% of the frame deep charcoal-black shadow for white subtitle legibility.",
+        "bright foreground, white paper at bottom, bright floor",
+    ),
+    "overexposed_or_white_bg": (
+        "Low-key moody obsidian lighting with zero blown-out white highlights.",
+        "overexposed, pure white background, bright glare",
+    ),
+    "too_dark": (
+        "Brighter luminous electric-blue (#3B82F6) and warm-amber (#FFD60A) glowing 3D centerpiece occupying 45% of the center frame, strong rim light, never pitch black.",
+        "pitch black, empty dark void, invisible subject, underexposed",
+    ),
+    "low_contrast_or_blank": (
+        "High-contrast luminous 3D centerpiece with crisp glowing rim lights and rich surface reflections against dark obsidian backdrop.",
+        "blank screen, empty gradient, featureless dark frame, flat low contrast",
+    ),
+    "too_blurry_or_empty": (
+        "Razor-sharp macro focus on crisp metallic and glass geometric edges, detailed micro-circuit textures, unmistakable central focal object.",
+        "blurry, out of focus, foggy mist, empty dark haze",
+    ),
+    "static_or_low_motion": (
+        "Continuous dynamic camera orbit and forward dolly motion, fast-flowing glowing neon light ribbons and rising luminous energy particles across the full clip.",
+        "static frame, frozen video, still image, motionless",
+    ),
+    "mostly_frozen": (
+        "Sustained continuous motion from first frame to last frame with actively moving glowing light trails and rotating 3D tech elements.",
+        "frozen frames, stalled motion, static background",
+    ),
+}
 
 
 def parse_video_md(md_path: Path) -> dict[str, Any]:
@@ -182,6 +225,66 @@ def slugify_id(prefix: str, index: int, text: str) -> str:
     return f"{prefix}_{index:02d}_{suffix}"[:42]
 
 
+def next_sequence_index(bank_items: list[dict[str, Any]], prefix: str) -> int:
+    max_num = len(bank_items)
+    pat = re.compile(rf"^{re.escape(prefix)}_(\d+)")
+    for item in bank_items:
+        m = pat.match(str(item.get("id", "")))
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    return max_num + 1
+
+
+def load_rejected_history() -> list[dict[str, Any]]:
+    if not REJECTED_HISTORY_PATH.is_file():
+        return []
+    try:
+        data = json.loads(REJECTED_HISTORY_PATH.read_text(encoding="utf-8"))
+        return data.get("entries", []) if isinstance(data, dict) else []
+    except Exception:
+        return []
+
+
+def find_rejection_record(
+    history: list[dict[str, Any]],
+    bank: str,
+    topic: str,
+    source_episode: str,
+) -> dict[str, Any] | None:
+    norm_topic = topic.strip().lower()
+    for rec in history:
+        if rec.get("bank") != bank:
+            continue
+        rec_topic = str(rec.get("topic", "")).strip().lower()
+        rec_src = str(rec.get("source_episode", "")).strip()
+        if norm_topic and rec_topic and rec_topic == norm_topic:
+            return rec
+        if source_episode and rec_src and rec_src == source_episode:
+            return rec
+    return None
+
+
+def apply_diagnostic_refinement(base_prompt: str, rej_rec: dict[str, Any] | None) -> tuple[str, str, list[str]]:
+    if not rej_rec:
+        return base_prompt, "", []
+    categories = list(rej_rec.get("all_categories") or [])
+    pos_patches: list[str] = []
+    neg_patches: list[str] = []
+    applied: list[str] = []
+    for cat in categories:
+        if cat in FAILURE_REFINEMENTS:
+            pos, neg = FAILURE_REFINEMENTS[cat]
+            if pos not in pos_patches:
+                pos_patches.append(pos)
+            if neg not in neg_patches:
+                neg_patches.append(neg)
+            applied.append(cat)
+    if not pos_patches:
+        return base_prompt, "", []
+    refined = f"{base_prompt} [AUTO-FIX FROM PRIOR AUDIT]: {' '.join(pos_patches)}"
+    return refined, ", ".join(neg_patches), applied
+
+
 def collect_recent_episodes(video_dir: Path, days: int | None) -> list[dict[str, Any]]:
     cutoff: dt.date | None = None
     if days is not None and days > 0:
@@ -219,6 +322,12 @@ def main() -> int:
         help="Target asset bank(s) to plan for",
     )
     parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=3,
+        help="Max failed audit attempts per topic before circuit-breaker skips it (0 = unlimited, default: 3)",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=VIDEO_ENGINE_DIR / "scripts" / "asset_plan.json",
@@ -229,14 +338,41 @@ def main() -> int:
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     image_bank = manifest.get("image_bank", [])
     broll_bank = manifest.get("broll_bank", [])
+    rejected_history = load_rejected_history()
 
     episodes = collect_recent_episodes(VIDEO_DIR, None if args.days <= 0 else args.days)
-    next_img_idx = len(image_bank) + 1
-    next_broll_idx = len(broll_bank) + 1
+    next_img_idx = next_sequence_index(image_bank, "vimg")
+    next_broll_idx = next_sequence_index(broll_bank, "colab_broll")
 
     plan_items: list[dict[str, Any]] = []
+    skipped_circuit: list[str] = []
     seen_topics: set[str] = set()
     gap_rows: list[dict[str, Any]] = []
+
+    def make_plan_item(
+        *, kind: str, asset_id: str, priority: str, src_ep: str, topic: str, tags: list[str], base_prompt: str
+    ) -> dict[str, Any] | None:
+        rej_rec = find_rejection_record(rejected_history, kind, topic, src_ep)
+        prior_attempts = int(rej_rec.get("attempts", 0)) if rej_rec else 0
+        if args.max_retries > 0 and prior_attempts >= args.max_retries:
+            skipped_circuit.append(f"[{kind}] {src_ep} ({topic[:24]}...) failed {prior_attempts}x >= max_retries={args.max_retries}")
+            return None
+        prompt, neg_extra, applied = apply_diagnostic_refinement(base_prompt, rej_rec)
+        item: dict[str, Any] = {
+            "id": asset_id,
+            "kind": kind,
+            "priority": priority,
+            "source_episode": src_ep,
+            "topic": topic,
+            "tags": tags,
+            "retry_attempt": prior_attempts + 1,
+            "prompt": prompt,
+        }
+        if neg_extra:
+            item["negative_prompt_extra"] = neg_extra
+        if applied:
+            item["prompt_patches"] = applied
+        return item
 
     # Priority 1: Upcoming teased hooks (`下期埋钩待填`) from newest to oldest
     for ep in reversed(episodes):
@@ -257,18 +393,18 @@ def main() -> int:
             }
         )
         if args.kind in ("image_bank", "both") and len(img_hits) == 0 and len(plan_items) < args.limit:
-            plan_items.append(
-                {
-                    "id": slugify_id("vimg", next_img_idx, hook),
-                    "kind": "image_bank",
-                    "priority": "P1_UPCOMING_HOOK",
-                    "source_episode": src_ep,
-                    "topic": hook,
-                    "tags": extract_hook_tags(hook),
-                    "prompt": f"Conceptual visual metaphor illustrating: {hook}. {DARK_IMAGE_STYLE_SUFFIX}",
-                }
+            item = make_plan_item(
+                kind="image_bank",
+                asset_id=slugify_id("vimg", next_img_idx, hook),
+                priority="P1_UPCOMING_HOOK",
+                src_ep=src_ep,
+                topic=hook,
+                tags=extract_hook_tags(hook),
+                base_prompt=f"Conceptual visual metaphor illustrating: {hook}. {DARK_IMAGE_STYLE_SUFFIX}",
             )
-            next_img_idx += 1
+            if item is not None:
+                plan_items.append(item)
+                next_img_idx += 1
             seen_topics.add(hook)
 
     # Priority 2: Recent episodes with zero image_bank or zero broll_bank match
@@ -276,46 +412,50 @@ def main() -> int:
         title = ep["title"]
         if not title or title in seen_topics:
             continue
-        img_hits = match_bank_items(title, ep["specific_tags"], image_bank)
-        broll_hits = match_bank_items(title, ep["specific_tags"], broll_bank)
+        src_ep = f"{ep['date']}-{ep['slot']}"
+        img_hits = match_bank_items(title, ep["specific_tags"], image_bank, source_episode=src_ep)
+        broll_hits = match_bank_items(title, ep["specific_tags"], broll_bank, source_episode=src_ep)
         gap_rows.append(
             {
                 "priority": "P2_EPISODE_GAP",
-                "source": f"{ep['date']}-{ep['slot']}",
+                "source": src_ep,
                 "topic": title,
                 "image_hits": len(img_hits),
                 "broll_hits": len(broll_hits),
             }
         )
         if args.kind in ("image_bank", "both") and len(img_hits) == 0 and len(plan_items) < args.limit:
-            plan_items.append(
-                {
-                    "id": slugify_id("vimg", next_img_idx, " ".join(ep["specific_tags"]) or title),
-                    "kind": "image_bank",
-                    "priority": "P2_EPISODE_GAP",
-                    "source_episode": f"{ep['date']}-{ep['slot']}",
-                    "topic": title,
-                    "tags": ep["specific_tags"][:5] or [title[:8]],
-                    "prompt": f"Conceptual visual metaphor illustrating: {title}. {DARK_IMAGE_STYLE_SUFFIX}",
-                }
+            item = make_plan_item(
+                kind="image_bank",
+                asset_id=slugify_id("vimg", next_img_idx, " ".join(ep["specific_tags"]) or title),
+                priority="P2_EPISODE_GAP",
+                src_ep=src_ep,
+                topic=title,
+                tags=ep["specific_tags"][:5] or [title[:8]],
+                base_prompt=f"Conceptual visual metaphor illustrating: {title}. {DARK_IMAGE_STYLE_SUFFIX}",
             )
-            next_img_idx += 1
+            if item is not None:
+                plan_items.append(item)
+                next_img_idx += 1
             seen_topics.add(title)
 
         if args.kind in ("broll_bank", "both") and len(broll_hits) == 0 and len(plan_items) < args.limit:
-            plan_items.append(
-                {
-                    "id": slugify_id("colab_broll", next_broll_idx, " ".join(ep["specific_tags"]) or title),
-                    "kind": "broll_bank",
-                    "priority": "P2_BROLL_GAP",
-                    "source_episode": f"{ep['date']}-{ep['slot']}",
-                    "topic": title,
-                    "tags": ep["specific_tags"][:5] or [title[:8]],
-                    "prompt": f"Abstract dark tech motion backdrop inspired by: {title}. {DARK_BROLL_STYLE_SUFFIX}",
-                }
+            item = make_plan_item(
+                kind="broll_bank",
+                asset_id=slugify_id("colab_broll", next_broll_idx, " ".join(ep["specific_tags"]) or title),
+                priority="P2_BROLL_GAP",
+                src_ep=src_ep,
+                topic=title,
+                tags=ep["specific_tags"][:5] or [title[:8]],
+                base_prompt=f"Abstract dark tech motion backdrop inspired by: {title}. {DARK_BROLL_STYLE_SUFFIX}",
             )
-            next_broll_idx += 1
+            if item is not None:
+                plan_items.append(item)
+                next_broll_idx += 1
             seen_topics.add(title)
+
+    for msg in skipped_circuit:
+        print(f"[SKIP][CIRCUIT-BREAKER] {msg}")
 
     payload = {
         "generatedAt": dt.datetime.now().isoformat(timespec="seconds"),

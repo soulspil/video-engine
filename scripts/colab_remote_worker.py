@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import tarfile
 from pathlib import Path
 
@@ -33,14 +34,16 @@ def generate_images(items: list[dict], out_dir: Path) -> list[dict]:
     for idx, item in enumerate(items, 1):
         asset_id = item["id"]
         prompt = item["prompt"]
-        print(f"[REMOTE][IMG {idx}/{len(items)}] Generating {asset_id} ...")
+        seed = int(item.get("seed") or secrets.randbits(32))
+        attempt = int(item.get("retry_attempt") or 1)
+        print(f"[REMOTE][IMG {idx}/{len(items)}] Generating {asset_id} (attempt={attempt}, seed={seed}) ...")
         img = pipe(
             prompt=prompt,
             width=768,
             height=1344,
             num_inference_steps=4,
             guidance_scale=0.0,
-            generator=torch.Generator("cpu").manual_seed(42 + idx),
+            generator=torch.Generator("cpu").manual_seed(seed),
         ).images[0]
         dest = out_dir / f"{asset_id}.png"
         img.save(dest, format="PNG")
@@ -61,23 +64,32 @@ def generate_brolls(items: list[dict], out_dir: Path) -> list[dict]:
     pipe = WanPipeline.from_pretrained(VIDEO_MODEL, vae=vae, torch_dtype=torch.bfloat16)
     pipe.enable_model_cpu_offload()
 
-    neg_prompt = (
+    base_neg_prompt = (
         "bright white background, yellow background, text, letters, watermark, logo, "
-        "blurry, distorted, low quality, jitter, rapid camera shake"
+        "blurry, distorted, low quality, jitter, rapid camera shake, pitch black void, static frozen frame"
     )
     generated: list[dict] = []
     for idx, item in enumerate(items, 1):
         asset_id = item["id"]
         prompt = item["prompt"]
-        print(f"[REMOTE][BROLL {idx}/{len(items)}] Generating {asset_id} ...")
+        seed = int(item.get("seed") or secrets.randbits(32))
+        attempt = int(item.get("retry_attempt") or 1)
+        extra_neg = str(item.get("negative_prompt_extra") or "").strip()
+        neg_prompt = f"{base_neg_prompt}, {extra_neg}" if extra_neg else base_neg_prompt
+        guidance = 6.0 if attempt >= 2 else 5.0
+        print(
+            f"[REMOTE][BROLL {idx}/{len(items)}] Generating {asset_id} "
+            f"(attempt={attempt}, seed={seed}, guidance={guidance}) ..."
+        )
         frames = pipe(
             prompt=prompt,
             negative_prompt=neg_prompt,
             width=480,
             height=832,
             num_frames=81,  # ~5.0s @ 16fps (local ffmpeg normalizes to 1080x1920 60fps)
-            guidance_scale=5.0,
+            guidance_scale=guidance,
             num_inference_steps=30,
+            generator=torch.Generator("cpu").manual_seed(seed),
         ).frames[0]
         dest = out_dir / f"{asset_id}.mp4"
         export_to_video(frames, str(dest), fps=16)
