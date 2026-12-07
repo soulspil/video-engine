@@ -137,6 +137,8 @@ def publish_article_adhoc(
     Accepts .md or .html (auto-detected).
     """
     source = resolve_article_source(source_or_dir)
+    if x_client is None:
+        refresh_user_token_if_stale()
     token = resolve_bearer_token(cfg.x_api.bearer_token)
     assert_articles_allowed(
         subscription_type,
@@ -367,6 +369,9 @@ def _run_article(
             message=f"prepared X Article draft payload for {slot.slot_key}",
         )
 
+    if x_client is None:
+        refresh_user_token_if_stale()
+        token = resolve_bearer_token(cfg.x_api.bearer_token)
     client = x_client or HttpXArticlesClient(
         bearer_token=token or "",
         timeout=cfg.x_api.timeout_seconds,
