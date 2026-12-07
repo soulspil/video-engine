@@ -16,11 +16,17 @@ HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 UL_RE = re.compile(r"^[-*]\s+(.*)$")
 OL_RE = re.compile(r"^(\d+)\.\s+(.*)$")
 BQ_RE = re.compile(r"^>\s?(.*)$")
+# HTML comments in md (e.g. <!-- 抖音短标题：... -->) must never enter X body.
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 # bold before italic so ** wins over *
 INLINE_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 INLINE_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)")
 INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 HASHTAG_RE = re.compile(r"(?<!\w)#([^\s#]+)")
+
+
+def strip_html_comments(text: str) -> str:
+    return HTML_COMMENT_RE.sub("", text)
 
 _MIME_EXT = {
     "image/png": ".png",
@@ -489,7 +495,7 @@ def parse_html_document(html_path: Path, max_images: int = 4) -> ArticleDocument
 
 
 def parse_markdown_document(md_path: Path, max_images: int = 4) -> ArticleDocument:
-    raw = md_path.read_text(encoding="utf-8")
+    raw = strip_html_comments(md_path.read_text(encoding="utf-8"))
     lines = raw.splitlines()
 
     title = ""

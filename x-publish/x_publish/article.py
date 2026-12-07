@@ -6,6 +6,7 @@ from pathlib import Path
 
 IMAGE_MD_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 @dataclass
@@ -27,7 +28,7 @@ def _resolve_image(md_path: Path, ref: str) -> Path | None:
 
 
 def parse_article(md_path: Path, max_images: int = 4) -> ArticlePayload:
-    raw = md_path.read_text(encoding="utf-8")
+    raw = HTML_COMMENT_RE.sub("", md_path.read_text(encoding="utf-8"))
     lines = raw.splitlines()
     title = ""
     for line in lines:

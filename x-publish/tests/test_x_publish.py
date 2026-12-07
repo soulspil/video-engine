@@ -132,6 +132,29 @@ class ContentStateTests(unittest.TestCase):
         texts = {h["text"] for h in hash_blocks[0]["data"]["hashtags"]}
         self.assertIn("测试", texts)
 
+    def test_html_comments_stripped_from_markdown(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img = root / "a.png"
+            img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+            md = root / "article.md"
+            md.write_text(
+                "<!-- 抖音短标题：期末手抄错题太累？AI拍照3步去笔迹归类，旧卷直接打印二刷 -->\n\n"
+                "# 标题\n\n"
+                "正文一段。\n\n"
+                "<!-- mid comment -->\n\n"
+                "![图](a.png)\n"
+                "▲ 图注\n",
+                encoding="utf-8",
+            )
+            doc = parse_article_document(md)
+            texts = [b.get("text", "") for b in doc.raw_blocks if b.get("kind") == "text"]
+            joined = "\n".join(texts)
+            self.assertNotIn("抖音短标题", joined)
+            self.assertNotIn("<!--", joined)
+            self.assertNotIn("-->", joined)
+            self.assertIn("正文一段。", joined)
+
     def test_bold_and_list_quote(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
