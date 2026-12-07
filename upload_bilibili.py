@@ -8,7 +8,7 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent
@@ -137,12 +137,6 @@ def parse_video_md(md_path: Path) -> dict:
     }
 
 
-def extract_session_id(video_path: Path) -> str:
-    """Return HHMM suffix from video-{HHMM}.mp4, or full stem if unmatched."""
-    parts = video_path.stem.split("-")
-    return parts[-1] if len(parts) > 1 else video_path.stem
-
-
 def check_account_cookie(account: str) -> tuple[bool, str]:
     """Run `sau bilibili check --account <account>` and return (is_valid, output)."""
     cookie_file = SAU_DIR / "cookies" / f"bilibili_{account}.json"
@@ -253,10 +247,6 @@ def main() -> int:
 
     cmd = [str(SAU_BIN), *sau_args]
 
-    session_id = extract_session_id(video_path)
-    meta_json_path = video_path.parent / f"bilibili-meta-{session_id}.json"
-    out_json_path = video_path.parent / f"bilibili-uploaded-{session_id}.json"
-
     if args.dry_run:
         print("=== Parsed Bilibili Metadata ===")
         print(json.dumps(meta, ensure_ascii=False, indent=2))
@@ -277,8 +267,6 @@ def main() -> int:
             )
             return 2
 
-    meta_json_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
     try:
         proc = subprocess.run(cmd, cwd=str(SAU_DIR), text=True, timeout=args.timeout if args.timeout > 0 else None)
     except subprocess.TimeoutExpired:
@@ -287,22 +275,11 @@ def main() -> int:
     if proc.returncode != 0:
         return proc.returncode
 
-    result = {
-        "platform": "bilibili",
-        "status": "SUCCESS",
-        "account": args.account,
-        "video": str(video_path),
-        "md": str(md_path),
-        "slot_key": slot_key,
-        "title": meta["title"],
-        "tags": meta["tags"],
-        "tid": args.tid,
-        "schedule": args.schedule or "immediate",
-        "submitted_at": datetime.now(timezone.utc).isoformat(),
-        "uploader": "biliup",
-    }
-    out_json_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"SUCCESS: Bilibili upload submitted. Metadata: {meta_json_path}, Result: {out_json_path}")
+    # 视频回执对槽位选择无用，成功后不落盘
+    print(
+        f"SUCCESS: Bilibili upload submitted. "
+        f"slot_key={slot_key or '(manual)'} title={meta['title']}"
+    )
     return 0
 
 
