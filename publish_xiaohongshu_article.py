@@ -205,6 +205,7 @@ def main() -> int:
     parser.add_argument("--debug", action="store_true", help="Enable sau debug logging")
     parser.add_argument("--timeout", type=int, default=300, help="Upload timeout seconds (default: 300)")
     parser.add_argument("--skip-check", action="store_true", help="Skip pre-upload cookie check")
+    parser.add_argument("--keep-receipt", action="store_true", help="Keep xiaohongshu-*.json receipt file after successful publish")
     parser.add_argument("--dry-run", action="store_true", help="Parse and render cards (unless --cards-dir) without uploading")
     args = parser.parse_args()
 
@@ -339,7 +340,10 @@ def main() -> int:
         "url": "https://creator.xiaohongshu.com/new/note-manager",
         "published_at": datetime.now(timezone.utc).isoformat(),
     }
-    snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if args.keep_receipt:
+        snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    else:
+        snap_path.unlink(missing_ok=True)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 

@@ -690,6 +690,7 @@ def main() -> int:
     parser.add_argument("--max-images", type=int, default=5, help="Max local images to attach (default: 5).")
     parser.add_argument("--settle-seconds", type=float, default=3.0, help="Seconds to wait before clicking Post (default: 3.0).")
     parser.add_argument("--draft-only", action="store_true", help="Fill text and upload images, then stop without clicking Post.")
+    parser.add_argument("--keep-receipt", action="store_true", help="Keep youtube-post-*.json receipt file after successful publish.")
     parser.add_argument("--dry-run", action="store_true", help="Parse Markdown and check images without opening browser.")
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--headless", dest="headless", action="store_true", help="Run browser headlessly (default).")
@@ -799,8 +800,12 @@ def main() -> int:
         }
 
         if _needs_patchright_delegation():
-            return _delegate_to_sau_worker(worker_payload)
-        return run_browser_publish(worker_payload)
+            rc = _delegate_to_sau_worker(worker_payload)
+        else:
+            rc = run_browser_publish(worker_payload)
+        if rc == 0 and not args.keep_receipt:
+            snap_path.unlink(missing_ok=True)
+        return rc
 
 
 if __name__ == "__main__":

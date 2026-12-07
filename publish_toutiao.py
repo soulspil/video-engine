@@ -263,6 +263,7 @@ def main() -> int:
     parser.add_argument("--draft-only", action="store_true", help="Fill triple covers and declaration, wait settle-seconds, then stop without clicking Publish.")
     parser.add_argument("--skip-finalize", action="store_true", help="Only run Wechatsync draft sync; skip Playwright cover/publish step.")
     parser.add_argument("--headless", action="store_true", help="Run Playwright Chrome headlessly during finalize/direct step.")
+    parser.add_argument("--keep-receipt", action="store_true", help="Keep toutiao-synced-*.json receipt file after successful publish.")
     parser.add_argument("--dry-run", action="store_true", help="Parse and preview command without syncing.")
     args = parser.parse_args()
 
@@ -425,19 +426,25 @@ def main() -> int:
         "finalize": finalize_result,
     }
     snap_path = md_path.parent / f"toutiao-synced-{md_path.stem}.json"
-    snap_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"\nSaved sync record: {snap_path}")
-    print(json.dumps(payload, ensure_ascii=False))
-
     if finalize_result and finalize_result.get("status") == "LOGIN_REQUIRED":
-        return 2
-    if outcome["status"] == "SKIPPED_NO_EXTENSION":
-        return 2
-    if outcome["status"] in ("SUCCESS", "PARTIAL"):
+        rc = 2
+    elif outcome["status"] == "SKIPPED_NO_EXTENSION":
+        rc = 2
+    elif outcome["status"] in ("SUCCESS", "PARTIAL"):
         if finalize_result and finalize_result.get("status") not in ("PUBLISHED", "DRAFT_FINALIZED"):
-            return 1
-        return 0
-    return 1
+            rc = 1
+        else:
+            rc = 0
+    else:
+        rc = 1
+
+    if rc == 0 and not args.keep_receipt:
+        snap_path.unlink(missing_ok=True)
+    else:
+        snap_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"\nSaved sync record: {snap_path}")
+    print(json.dumps(payload, ensure_ascii=False))
+    return rc
 
 
 if __name__ == "__main__":

@@ -870,6 +870,7 @@ def main() -> int:
     parser.add_argument("--visibility", default="公开", choices=["公开", "好友可见", "仅自己可见"], help="Article visibility (default: 公开).")
     parser.add_argument("--settle-seconds", type=float, default=5.0, help="Seconds to wait before clicking publish/draft (default: 5.0).")
     parser.add_argument("--draft-only", action="store_true", help="Fill all fields and save draft (暂存离开) without publishing.")
+    parser.add_argument("--keep-receipt", action="store_true", help="Keep douyin-*.json receipt file after successful publish.")
     parser.add_argument("--dry-run", action="store_true", help="Parse Markdown and print payload without opening browser.")
     parser.add_argument("--headed", action="store_true", help="Run visible Chromium instead of headless.")
     parser.add_argument("--headless", action="store_true", help="Run headless Chromium (default).")
@@ -981,8 +982,12 @@ def main() -> int:
     }
 
     if _needs_patchright_delegation():
-        return _delegate_to_sau_worker(payload)
-    return run_browser_publish(payload)
+        rc = _delegate_to_sau_worker(payload)
+    else:
+        rc = run_browser_publish(payload)
+    if rc == 0 and not args.keep_receipt:
+        snap_path.unlink(missing_ok=True)
+    return rc
 
 
 if __name__ == "__main__":

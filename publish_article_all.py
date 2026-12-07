@@ -368,6 +368,8 @@ def _run_platform(
         cmd.append("--dry-run")
     if draft_only:
         cmd.append("--draft-only")
+    if keep_receipts:
+        cmd.append("--keep-receipt")
     if extra_args:
         cmd.extend(extra_args)
 
