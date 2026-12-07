@@ -119,14 +119,57 @@ BILINGUAL_SYNONYMS: dict[str, list[str]] = {
 }
 
 
-def match_bank_items(query_text: str, query_tags: list[str], bank_items: list[dict[str, Any]]) -> list[str]:
+def extract_hook_tags(hook: str) -> list[str]:
+    """Derive self-matching tags from an upcoming hook text instead of reusing the prior episode's tags."""
+    tags: list[str] = []
+    seen: set[str] = set()
+    lowered = hook.lower()
+    for eng_key, zh_list in BILINGUAL_SYNONYMS.items():
+        for zh in zh_list:
+            if zh in lowered and zh not in seen:
+                seen.add(zh)
+                tags.append(zh)
+        if any(w in lowered for w in zh_list) and eng_key not in seen:
+            seen.add(eng_key)
+            tags.append(eng_key)
+    for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9.+-]{1,}", hook):
+        if tok.lower() not in seen:
+            seen.add(tok.lower())
+            tags.append(tok)
+    # Also include compact Chinese clause fragments so future scans always match the same hook
+    clauses = [c.strip() for c in re.split(r"[，。？！?!、：:；;\s]+", hook) if len(c.strip()) >= 2]
+    for clause in clauses:
+        snippet = clause[:8]
+        if snippet.lower() not in seen:
+            seen.add(snippet.lower())
+            tags.append(snippet)
+    if not tags and hook.strip():
+        tags.append(hook.strip()[:12])
+    return tags[:5]
+
+
+def match_bank_items(
+    query_text: str,
+    query_tags: list[str],
+    bank_items: list[dict[str, Any]],
+    source_episode: str | None = None,
+) -> list[str]:
     haystack = (query_text + " " + " ".join(query_tags)).lower()
     expanded_tokens = set()
     for eng_key, zh_list in BILINGUAL_SYNONYMS.items():
         if any(w in haystack for w in zh_list):
             expanded_tokens.add(eng_key)
     matched_ids: list[str] = []
+    norm_query = query_text.strip().lower()
     for item in bank_items:
+        item_topic = str(item.get("topic", "")).strip().lower()
+        item_src = str(item.get("source_episode", "")).strip()
+        if norm_query and item_topic and item_topic == norm_query:
+            matched_ids.append(str(item.get("id")))
+            continue
+        if source_episode and item_src and item_src == source_episode:
+            matched_ids.append(str(item.get("id")))
+            continue
         item_tags = [str(t).lower() for t in item.get("tags", []) if str(t).strip()]
         if any((t in haystack) or (t in expanded_tokens) for t in item_tags):
             matched_ids.append(str(item.get("id")))
@@ -200,13 +243,14 @@ def main() -> int:
         hook = ep.get("next_hook", "")
         if not hook or hook in seen_topics:
             continue
-        # Match solely against the upcoming hook text so today's tags don't mask a real gap
-        img_hits = match_bank_items(hook, [], image_bank)
-        broll_hits = match_bank_items(hook, [], broll_bank)
+        src_ep = f"{ep['date']}-{ep['slot']}"
+        # Match solely against the upcoming hook text (plus recorded topic/source_episode) so old tags don't mask a gap
+        img_hits = match_bank_items(hook, [], image_bank, source_episode=src_ep)
+        broll_hits = match_bank_items(hook, [], broll_bank, source_episode=src_ep)
         gap_rows.append(
             {
                 "priority": "P1_UPCOMING_HOOK",
-                "source": f"{ep['date']}-{ep['slot']}",
+                "source": src_ep,
                 "topic": hook,
                 "image_hits": len(img_hits),
                 "broll_hits": len(broll_hits),
@@ -218,9 +262,9 @@ def main() -> int:
                     "id": slugify_id("vimg", next_img_idx, hook),
                     "kind": "image_bank",
                     "priority": "P1_UPCOMING_HOOK",
-                    "source_episode": f"{ep['date']}-{ep['slot']}",
+                    "source_episode": src_ep,
                     "topic": hook,
-                    "tags": (ep["specific_tags"][:4] or [hook[:8]]),
+                    "tags": extract_hook_tags(hook),
                     "prompt": f"Conceptual visual metaphor illustrating: {hook}. {DARK_IMAGE_STYLE_SUFFIX}",
                 }
             )

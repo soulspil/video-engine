@@ -64,6 +64,7 @@ def main() -> int:
     parser.add_argument("--plan-only", action="store_true", help="Only generate --plan JSON and exit before calling Colab")
     parser.add_argument("--no-register", action="store_true", help="Download assets without modifying manifest.json")
     parser.add_argument("--no-upscale", action="store_true", help="Skip local 2x Real-ESRGAN upscale for generated images")
+    parser.add_argument("--no-audit", action="store_true", help="Skip automatic static_bank quality audit & prune after registration")
     parser.add_argument("--image-model", default=None, help="Override HuggingFace image model ID")
     parser.add_argument("--video-model", default=None, help="Override HuggingFace video model ID")
     parser.add_argument("--dry-run", action="store_true", help="Scan gaps and print Colab commands without spinning up GPU")
@@ -110,6 +111,8 @@ def main() -> int:
         batch_cmd.append("--register")
     if args.no_upscale:
         batch_cmd.append("--no-upscale")
+    if args.no_audit:
+        batch_cmd.append("--no-audit")
     if args.image_model:
         batch_cmd.extend(["--image-model", args.image_model])
     if args.video_model:

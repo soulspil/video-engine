@@ -33,6 +33,7 @@ STATIC_BANK_DIR = PUBLIC_DIR / "assets" / "static_bank"
 MANIFEST_PATH = STATIC_BANK_DIR / "manifest.json"
 REMOTE_WORKER = Path(__file__).resolve().parent / "colab_remote_worker.py"
 UPSCALER_SCRIPT = Path(__file__).resolve().parent / "upscale_image_bank.py"
+AUDIT_SCRIPT = Path(__file__).resolve().parent / "audit_static_bank.py"
 
 RETRYABLE_ALLOC_MARKERS = (
     "503",
@@ -258,13 +259,16 @@ def register_assets(extracted_dir: Path, register_manifest: bool, upscale_images
                 subprocess.run([sys.executable, str(UPSCALER_SCRIPT), str(dst)], check=True)
             if register_manifest:
                 bank = [x for x in manifest.get("image_bank", []) if x.get("id") != asset_id]
-                bank.append(
-                    {
-                        "id": asset_id,
-                        "path": f"assets/static_bank/image_bank/{asset_id}.png",
-                        "tags": item.get("tags", []),
-                    }
-                )
+                entry = {
+                    "id": asset_id,
+                    "path": f"assets/static_bank/image_bank/{asset_id}.png",
+                    "tags": item.get("tags", []),
+                }
+                if item.get("topic"):
+                    entry["topic"] = item["topic"]
+                if item.get("source_episode"):
+                    entry["source_episode"] = item["source_episode"]
+                bank.append(entry)
                 manifest["image_bank"] = bank
             print(f"[OK] Imported image_bank -> {dst}")
 
@@ -273,14 +277,17 @@ def register_assets(extracted_dir: Path, register_manifest: bool, upscale_images
             dur = normalize_video_to_broll(src, dst)
             if register_manifest:
                 bank = [x for x in manifest.get("broll_bank", []) if x.get("id") != asset_id]
-                bank.append(
-                    {
-                        "id": asset_id,
-                        "path": f"assets/static_bank/broll_bank/{asset_id}.mp4",
-                        "tags": item.get("tags", []),
-                        "durationSec": dur,
-                    }
-                )
+                entry = {
+                    "id": asset_id,
+                    "path": f"assets/static_bank/broll_bank/{asset_id}.mp4",
+                    "tags": item.get("tags", []),
+                    "durationSec": dur,
+                }
+                if item.get("topic"):
+                    entry["topic"] = item["topic"]
+                if item.get("source_episode"):
+                    entry["source_episode"] = item["source_episode"]
+                bank.append(entry)
                 manifest["broll_bank"] = bank
             print(f"[OK] Imported broll_bank -> {dst} (durationSec={dur})")
 
@@ -313,6 +320,7 @@ def main() -> int:
     parser.add_argument("--session", default="media-assets", help="Colab session name (default: media-assets)")
     parser.add_argument("--register", action="store_true", help="Copy outputs to static_bank/ and update manifest.json")
     parser.add_argument("--no-upscale", action="store_true", help="Skip local 2x Real-ESRGAN upscale for generated images")
+    parser.add_argument("--no-audit", action="store_true", help="Skip automatic static_bank quality audit & prune after registration")
     parser.add_argument("--image-model", default=None, help="Override HuggingFace image model ID on Colab")
     parser.add_argument("--video-model", default=None, help="Override HuggingFace video model ID on Colab")
     parser.add_argument("--exec-timeout", type=float, default=0.0, help="colab exec idle timeout seconds (0 = no limit, default 0)")
@@ -381,12 +389,19 @@ def main() -> int:
                     print(f"[WARN] Failed to stop Colab session '{session}': {exc}", file=sys.stderr)
 
         if args.dry_run:
-            print(f"[DRY-RUN] Plan has {len(items)} items (register={args.register}, upscale={not args.no_upscale}).")
+            print(
+                f"[DRY-RUN] Plan has {len(items)} items "
+                f"(register={args.register}, upscale={not args.no_upscale}, audit={args.register and not args.no_audit})."
+            )
+            if args.register and not args.no_audit and AUDIT_SCRIPT.is_file():
+                print(f"[DRY-RUN] {sys.executable} {AUDIT_SCRIPT} --banks image_bank,broll_bank,intro_bg --prune")
             return 0
 
         with tarfile.open(local_archive, "r:gz") as tar:
             tar.extractall(tmp_path)
         register_assets(tmp_path, register_manifest=args.register, upscale_images=not args.no_upscale)
+        if args.register and not args.no_audit and AUDIT_SCRIPT.is_file():
+            run_cmd([sys.executable, str(AUDIT_SCRIPT), "--banks", "image_bank,broll_bank,intro_bg", "--prune"])
 
     return 0
 
