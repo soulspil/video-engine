@@ -86,7 +86,7 @@ def resolve_hf_token() -> str | None:
     return None
 
 
-def _redact_cmd(cmd: list[str]) -> str:
+def _redact_args(cmd: list[str]) -> list[str]:
     redacted: list[str] = []
     for arg in cmd:
         if arg.startswith(("HF_TOKEN=", "HUGGINGFACE_HUB_TOKEN=")):
@@ -94,7 +94,11 @@ def _redact_cmd(cmd: list[str]) -> str:
             redacted.append(f"{key}=***")
         else:
             redacted.append(arg)
-    return " ".join(redacted)
+    return redacted
+
+
+def _redact_cmd(cmd: list[str]) -> str:
+    return " ".join(_redact_args(cmd))
 
 
 def run_cmd(cmd: list[str], dry_run: bool = False) -> None:
@@ -103,7 +107,15 @@ def run_cmd(cmd: list[str], dry_run: bool = False) -> None:
         print(f"[DRY-RUN] {printable}")
         return
     print(f"[RUN] {printable}")
-    subprocess.run(cmd, check=True)
+    try:
+        subprocess.run(cmd, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise subprocess.CalledProcessError(
+            exc.returncode,
+            _redact_args(cmd),
+            output=exc.output,
+            stderr=exc.stderr,
+        ) from None
 
 
 def build_gpu_candidates(primary_gpu: str, fallback_gpus: str | None) -> list[str]:
