@@ -1,0 +1,41 @@
+---
+description: video-engine 直接在 main 改、改完自动提交推送；覆盖账号级开分支工作流
+alwaysApply: true
+---
+
+# Git：main 直改（覆盖开分支）
+
+本仓库（`video-engine/`）**覆盖**账号级 `git-workflow` skill 与「先开分支再改」习惯。
+
+## 必须
+
+1. 始终在 `main` 上改：`git checkout main` → `git pull --ff-only origin main`
+2. **禁止**为常规改动创建 `ft-*` / `fix/*` 等任务分支
+3. 代码改完后**自动**提交并推送 `origin/main`，无需等用户再说「提交 / 推送」
+4. 提交信息仍用 Conventional Commits；相关测试能跑则先跑
+
+```bash
+git checkout main
+git pull --ff-only origin main
+# …edit…
+git add <相关文件>
+git commit -m "$(cat <<'EOF'
+type(scope): subject
+
+Why.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+EOF
+)"
+git push origin main
+```
+
+## 例外（仅当用户当次明确要求）
+
+- 用户说「开分支 / 提 PR / 不要推 / 不要提交」时，以当次指令为准
+- 不 force push、不改 git config、不跳 hook；冲突停下报告
+
+## 与其它规则
+
+- 账号级 `git-auto-commit` / `git-workflow` 的「开分支 → 推分支」在本项目不适用
+- 安全红线仍保留：不 rewrite 已推送历史、不 `--force` 主干（除非用户明确要求）
