@@ -54,6 +54,12 @@ export interface DataTrendChartProps {
   thresholdValue?: number;
   /** Optional threshold annotation label */
   thresholdLabel?: string;
+  /** Optional threshold label alignment */
+  thresholdLabelAlign?: "left" | "right";
+  /** Optional explicit Y-axis minimum */
+  yMin?: number;
+  /** Optional explicit Y-axis maximum */
+  yMax?: number;
   /** Beat 3 bottom insight callout pill */
   calloutText?: string;
   /** Theme tone */
@@ -115,6 +121,9 @@ export const DataTrendChart: React.FC<DataTrendChartProps> = ({
   yAxisLabel,
   thresholdValue,
   thresholdLabel,
+  thresholdLabelAlign = "right",
+  yMin,
+  yMax,
   calloutText,
   tone = "blue",
   accentColor,
@@ -161,9 +170,15 @@ export const DataTrendChart: React.FC<DataTrendChartProps> = ({
     if (typeof thresholdValue === "number" && Number.isFinite(thresholdValue)) {
       vals.push(thresholdValue);
     }
-    const rawMin = Math.min(0, ...vals);
-    const rawMax = Math.max(...vals, 1);
-    const span = Math.max(1, rawMax - rawMin);
+    const rawMin =
+      typeof yMin === "number" && Number.isFinite(yMin)
+        ? yMin
+        : Math.min(0, ...vals);
+    const rawMax =
+      typeof yMax === "number" && Number.isFinite(yMax)
+        ? yMax
+        : Math.max(...vals, 1);
+    const span = Math.max(0.1, rawMax - rawMin);
     const roughStep = (span * 1.18) / 4;
     const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
     const norm = roughStep / mag;
@@ -176,10 +191,13 @@ export const DataTrendChart: React.FC<DataTrendChartProps> = ({
     }
     return {
       minVal: rawMin,
-      maxVal: Math.max(niceMax, rawMax + span * 0.16),
+      maxVal:
+        typeof yMax === "number" && Number.isFinite(yMax)
+          ? yMax
+          : Math.max(niceMax, rawMax + span * 0.16),
       highlightIdx: explicitIdx >= 0 ? explicitIdx : maxIdx,
     };
-  }, [safePoints, thresholdValue]);
+  }, [safePoints, thresholdValue, yMin, yMax]);
 
   const mapY = (v: number): number => {
     const ratio = (v - minVal) / Math.max(0.0001, maxVal - minVal);
@@ -456,9 +474,11 @@ export const DataTrendChart: React.FC<DataTrendChartProps> = ({
                     strokeDasharray="10 8"
                   />
                   {thresholdLabel ? (
-                    <g transform={`translate(${svgW - padR - 6}, ${thresholdY - 12})`}>
+                    <g
+                      transform={`translate(${thresholdLabelAlign === "left" ? padL + 12 : svgW - padR - 6}, ${thresholdY - 12})`}
+                    >
                       <text
-                        textAnchor="end"
+                        textAnchor={thresholdLabelAlign === "left" ? "start" : "end"}
                         fill="#FF5A36"
                         fontFamily={FONT_FAMILY.zh}
                         fontSize={19}
@@ -625,7 +645,11 @@ export const DataTrendChart: React.FC<DataTrendChartProps> = ({
                         />
                         <text
                           x={c.x}
-                          y={Math.max(30, c.y - (isPeak ? 22 : 16))}
+                          y={
+                            thresholdY !== null && c.y > thresholdY
+                              ? Math.min(padT + plotH - 6, c.y + (isPeak ? 34 : 28))
+                              : Math.max(30, c.y - (isPeak ? 22 : 16))
+                          }
                           textAnchor="middle"
                           fill={isPeak ? ptTone.main : COLORS.textPrimary}
                           fontFamily={FONT_FAMILY.mono}
