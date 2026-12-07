@@ -481,6 +481,7 @@ class PipelineTests(unittest.TestCase):
             assert log is not None
             self.assertEqual(log.platforms["x"].status, "SUCCESS")
             self.assertEqual(log.platforms["x"].work_url, r.article_publish.work_url)
+            self.assertFalse(r.handoff_path.exists())
 
     def test_article_live_requires_token(self):
         with tempfile.TemporaryDirectory() as td:

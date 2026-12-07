@@ -442,6 +442,11 @@ def _run_article(
         post_id=post_id,
         work_url=work_url,
     )
+    # Handoff is only needed during publish; drop it after success.
+    try:
+        h_path.unlink(missing_ok=True)
+    except OSError:
+        pass
     return PrepareResult(
         dry_run=False,
         slot=slot,
