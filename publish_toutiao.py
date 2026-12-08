@@ -267,6 +267,10 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Parse and preview command without syncing.")
     args = parser.parse_args()
 
+    if not args.dry_run and toutiao_finalize._needs_patchright_delegation():
+        proc = subprocess.run([str(toutiao_finalize.SAU_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]])
+        return proc.returncode
+
     if args.login:
         return toutiao_finalize.run_login(toutiao_finalize.DEFAULT_PROFILE_DIR)
 
@@ -284,7 +288,7 @@ def main() -> int:
         print(f"ERROR: Missing local image(s): {', '.join(meta['missing_images'])}", file=sys.stderr)
         return 1
 
-    title = (args.title or meta["title"]).strip()
+    title = toutiao_finalize._fit_toutiao_title(args.title or meta["title"], limit=30)
     cover = args.cover
     if not cover and meta["local_images"]:
         cover = str(meta["local_images"][0])
@@ -360,6 +364,7 @@ def main() -> int:
 
     finalize_result: dict | None = None
     toutiao_draft_url = outcome["urls"].get("toutiao")
+    need_direct_fallback = False
     if (
         not args.skip_finalize
         and "toutiao" in platforms
@@ -379,13 +384,18 @@ def main() -> int:
         if finalize_result.get("status") not in ("PUBLISHED", "DRAFT_FINALIZED"):
             outcome["status"] = "FAILED"
             outcome["results"]["toutiao"] = f"failed: {finalize_result.get('message') or finalize_result.get('status')}"
-    elif (
+            if finalize_result.get("status") != "LOGIN_REQUIRED" and not args.draft_url:
+                need_direct_fallback = True
+    if (
         not args.skip_finalize
         and not args.draft_url
         and "toutiao" in platforms
-        and (args.direct_playwright or outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED"))
+        and (args.direct_playwright or need_direct_fallback or outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED"))
+        and not (finalize_result and finalize_result.get("status") in ("PUBLISHED", "DRAFT_FINALIZED", "LOGIN_REQUIRED"))
     ):
-        if outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED") and not args.direct_playwright:
+        if need_direct_fallback:
+            print("\nWechatsync 草稿补封面发布失败，自动切换 Playwright 直连新建兜底发布...")
+        elif outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED") and not args.direct_playwright:
             print(f"\nWechatsync 状态为 {outcome['status']}，自动启动 Playwright 直连兜底发布...")
         finalize_result = toutiao_finalize.publish_from_markdown(
             md_path=md_path,

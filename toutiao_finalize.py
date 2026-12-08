@@ -6,16 +6,62 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
+import subprocess
 import sys
-import time
 from pathlib import Path
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
+try:
+    from patchright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
+    _USING_PATCHRIGHT = True
+except Exception:  # pragma: no cover - fallback when patchright isn't in active venv
+    from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError, sync_playwright  # type: ignore[no-redef]
+    _USING_PATCHRIGHT = False
+
+ENGINE_DIR = Path(__file__).resolve().parent
+SAU_PYTHON = ENGINE_DIR / "social-auto-upload" / ".venv" / "bin" / "python3"
 DEFAULT_PROFILE_DIR = Path.home() / ".config" / "toutiao-playwright" / "profile"
 LOGIN_URL = "https://mp.toutiao.com/auth/page/login/"
 PUBLISH_URL = "https://mp.toutiao.com/profile_v4/graphic/publish"
 DASHBOARD_SUBSTR = "mp.toutiao.com/profile_v4"
+CHROME_APP_BIN = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+
+
+def _needs_patchright_delegation() -> bool:
+    """Delegate execution to social-auto-upload's venv when patchright isn't in current interpreter."""
+    return (not _USING_PATCHRIGHT) and SAU_PYTHON.is_file()
+
+
+def _resolve_chrome_user_agent() -> str:
+    """Build a standard macOS Chrome UA (without 'HeadlessChrome') matching installed Chrome major version."""
+    major = "158"
+    try:
+        if CHROME_APP_BIN.is_file():
+            out = subprocess.check_output([str(CHROME_APP_BIN), "--version"], text=True, timeout=3).strip()
+            m = re.search(r"(\d+)\.", out)
+            if m:
+                major = m.group(1)
+    except Exception:
+        pass
+    return (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        f"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+    )
+
+
+def _launch_persistent_chrome(p, profile_dir: Path, headless: bool, viewport: dict | None = None):
+    """Launch persistent Chrome context with stealth flags and non-headless UA to avoid ByteDance 7050 bot blocks."""
+    kwargs: dict = {
+        "user_data_dir": str(profile_dir),
+        "channel": "chrome",
+        "headless": headless,
+        "viewport": viewport or {"width": 1360, "height": 900},
+        "args": ["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+    }
+    if headless:
+        kwargs["user_agent"] = _resolve_chrome_user_agent()
+    return p.chromium.launch_persistent_context(**kwargs)
 
 
 def _dismiss_overlays(page: Page) -> None:
@@ -173,7 +219,13 @@ def _set_triple_covers(page: Page, cover_paths: list[Path]) -> int:
     slot_loc = page.locator('[class*="article-cover-add"], [class*="cover"] [class*="add"], [class*="cover"] [class*="plus"]').first
     slot_loc.scroll_into_view_if_needed(timeout=3000)
     slot_loc.click(timeout=5000)
-    page.wait_for_timeout(1200)
+    try:
+        page.locator('.byte-drawer-wrapper .resource-item-txt, .byte-drawer-wrapper .byte-tabs-header-title').first.wait_for(
+            state="visible", timeout=3500
+        )
+    except Exception:
+        pass
+    page.wait_for_timeout(800)
 
     # Prefer picking directly from "正文图片" tab (all body images are already on Toutiao CDN and multi-selectable!)
     body_items = page.locator('.byte-drawer-wrapper .resource-item-txt')
@@ -208,12 +260,7 @@ def run_login(profile_dir: Path) -> int:
     """Open visible Chrome so user can scan QR code and persist mp.toutiao.com session."""
     profile_dir.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            user_data_dir=str(profile_dir),
-            channel="chrome",
-            headless=False,
-            viewport={"width": 1280, "height": 860},
-        )
+        ctx = _launch_persistent_chrome(p, profile_dir, headless=False, viewport={"width": 1280, "height": 860})
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30000)
         print("请在弹出的 Chrome 窗口中扫码登录今日头条创作者后台（最多等待 5 分钟）...")
@@ -328,7 +375,8 @@ def _focus_editor_end(page: Page) -> None:
 def _paste_html_chunk(page: Page, html_chunk: str) -> None:
     """Paste an HTML fragment into ProseMirror at the end of the document."""
     _focus_editor_end(page)
-    plain_text = re.sub(r"<[^>]+>", "", html_chunk)
+    plain_text = re.sub(r"</(?:p|h[1-6]|li|blockquote|ul|ol)[^>]*>", "\n", html_chunk, flags=re.IGNORECASE)
+    plain_text = html.unescape(re.sub(r"<[^>]+>", "", plain_text)).strip()
     page.evaluate(
         """({ htmlStr, textStr }) => {
             const ed = document.querySelector("div.ProseMirror");
@@ -371,17 +419,42 @@ def _insert_editor_image(page: Page, img_path: Path) -> bool:
 
 
 def _collect_error_toasts(page: Page) -> list[str]:
-    """Return any visible error/warning toast texts on the Toutiao editor page."""
+    """Return any visible error/warning toast or form validation texts on the Toutiao editor page."""
     try:
         texts = page.evaluate(
             """() => Array.from(
-                document.querySelectorAll('.byte-message, .byte-message-notice, [role="alert"]')
+                document.querySelectorAll('.byte-message, .byte-message-notice, .byte-form-item-message, [class*="error-tip"], [role="alert"]')
             ).map(el => (el.innerText || '').trim()).filter(Boolean)"""
         )
-        bad_keywords = ("失败", "错误", "异常", "频繁", "受限", "拦截", "无法")
-        return [t for t in texts if any(k in t for k in bad_keywords)]
+        bad_keywords = ("失败", "错误", "异常", "频繁", "受限", "拦截", "无法", "必填", "超过", "未登录", "过期")
+        seen: list[str] = []
+        for t in texts:
+            if any(k in t for k in bad_keywords) and t not in seen:
+                seen.append(t)
+        return seen
     except Exception:
         return []
+
+
+def _is_auth_api_error(record: dict | None) -> bool:
+    """Return True when a captured /mp/agw/article/publish record indicates session expiration."""
+    if not record:
+        return False
+    if record.get("http_status") in (401, 403):
+        return True
+    if record.get("err_no") in (4001, 10001):
+        return True
+    msg = str(record.get("message") or "")
+    return any(k in msg for k in ("未登录", "登录失效", "登录过期", "重新登录"))
+
+
+def _fit_toutiao_title(title: str, limit: int = 30) -> str:
+    """Fit title within Toutiao's 30-char limit cleanly without trailing dangling punctuation."""
+    clean = re.sub(r"\s+", " ", title).strip()
+    if len(clean) <= limit:
+        return clean
+    trimmed = clean[:limit].rstrip("，,、；;：:！？!? ")
+    return trimmed or clean[:limit]
 
 
 def _attach_publish_api_tracker(page: Page) -> list[dict]:
@@ -439,14 +512,23 @@ def _finalize_open_editor_page(
     if screenshot_path is not None:
         page.screenshot(path=str(screenshot_path), full_page=True)
 
-    # 补好封面和声明后，在页面停留指定秒数（默认 10s）再点发布
+    # 补好封面和声明后，在页面停留指定秒数（默认 10s）再点发布；使用 wait_for_timeout 保持事件循环活跃
     if settle_seconds > 0:
         print(f"封面与声明已就绪（填充封面 {filled_covers} 张），按要求页面停留 {settle_seconds} 秒...")
-        time.sleep(settle_seconds)
+        page.wait_for_timeout(settle_seconds * 1000)
 
     toasts = _collect_error_toasts(page)
     last_err = next((r for r in reversed(api_records) if r.get("err_no") not in (0, None)), None)
     last_ok = next((r for r in reversed(api_records) if r.get("err_no") == 0), None)
+
+    if "/auth/" in page.url or "login" in page.url.lower() or _is_auth_api_error(last_err):
+        return {
+            "status": "LOGIN_REQUIRED",
+            "url": page.url,
+            "api_error": last_err,
+            "toasts": toasts,
+            "message": "头条登录态已失效，请运行 --login 重新扫码登录。",
+        }
 
     if not publish:
         if last_err and not last_ok:
@@ -468,6 +550,16 @@ def _finalize_open_editor_page(
             "declaration_ai": declaration_state,
             "pgc_id": last_ok.get("pgc_id") if last_ok else None,
         }
+
+    # If an earlier auto-save failed (e.g. transient 7050), trigger a minor title nudge to re-save draft before modal
+    if last_err and (not last_ok or api_records.index(last_err) > api_records.index(last_ok)):
+        try:
+            save_draft_btn = page.locator('button:has-text("存草稿")').first
+            if save_draft_btn.count() > 0 and save_draft_btn.is_visible(timeout=1000):
+                save_draft_btn.click(timeout=3000)
+                page.wait_for_timeout(2500)
+        except Exception:
+            pass
 
     _dismiss_overlays(page)
     preview_btn = page.locator('button:has-text("预览并发布")').first
@@ -525,6 +617,18 @@ def _finalize_open_editor_page(
     )
     redirected = "/graphic/publish" not in page.url
 
+    if "/auth/" in page.url or "login" in page.url.lower() or _is_auth_api_error(any_err):
+        return {
+            "status": "LOGIN_REQUIRED",
+            "url": page.url,
+            "filled_covers": filled_covers,
+            "first_publish": first_publish_state,
+            "declaration_ai": declaration_state,
+            "api_error": any_err,
+            "toasts": toasts,
+            "message": "头条登录态已失效，请运行 --login 重新扫码登录。",
+        }
+
     if not redirected and not submit_ok:
         reason_parts = []
         if not confirm_clicked:
@@ -564,12 +668,7 @@ def _open_authorized_editor(
     headless: bool,
 ):
     """Launch persistent Chrome context and navigate to target Toutiao editor URL."""
-    ctx = p.chromium.launch_persistent_context(
-        user_data_dir=str(profile_dir),
-        channel="chrome",
-        headless=headless,
-        viewport={"width": 1360, "height": 900},
-    )
+    ctx = _launch_persistent_chrome(p, profile_dir, headless=headless, viewport={"width": 1360, "height": 900})
     page = ctx.pages[0] if ctx.pages else ctx.new_page()
     page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
     page.wait_for_timeout(3000)
@@ -653,10 +752,15 @@ def publish_from_markdown(
             page.wait_for_selector("div.ProseMirror", timeout=15000)
             page.wait_for_timeout(1000)
 
+            fitted_title = _fit_toutiao_title(title, limit=30)
             title_box = page.locator('textarea[placeholder*="请输入文章标题"]').first
             title_box.click(timeout=5000)
-            title_box.fill(title[:30] if len(title) > 30 else title)
-            page.wait_for_timeout(400)
+            title_box.fill(fitted_title)
+            # Trigger real keyboard events so React/bdms register natural input activity
+            page.keyboard.press("End")
+            page.keyboard.type(" ")
+            page.keyboard.press("Backspace")
+            page.wait_for_timeout(500)
 
             page.locator("div.ProseMirror").first.click(timeout=5000)
             page.wait_for_timeout(300)
@@ -704,6 +808,10 @@ def main() -> int:
     parser.add_argument("--headless", action="store_true", help="Run Chrome headlessly.")
     parser.add_argument("--screenshot", type=Path, default=None, help="Optional full-page screenshot path before publish.")
     args = parser.parse_args()
+
+    if _needs_patchright_delegation():
+        proc = subprocess.run([str(SAU_PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]])
+        return proc.returncode
 
     if args.login:
         return run_login(args.profile_dir)
