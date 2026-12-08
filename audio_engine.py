@@ -71,8 +71,18 @@ DEFAULT_STORYBOARD_INTRO_MS = 0
 DEFAULT_PAUSE_AFTER_MS = 300
 MIN_INTER_SCENE_PAUSE_MS = 250
 MAX_INTER_SCENE_PAUSE_MS = 350
+COMMA_PAUSE_MIN_MS = 120
+COMMA_PAUSE_MAX_MS = 180
+SAME_CHAPTER_BREATH_MIN_MS = 220
+SAME_CHAPTER_BREATH_MAX_MS = 280
+SAME_CHAPTER_BREATH_TARGET_MS = 250
+CROSS_CHAPTER_PAUSE_MIN_MS = 350
+CROSS_CHAPTER_PAUSE_MAX_MS = 420
+CROSS_CHAPTER_PAUSE_DEFAULT_MS = 380
+MIN_SCENE_TAIL_BUFFER_MS = 300
 MIN_FINAL_PAUSE_AFTER_MS = 350
 MAX_FINAL_PAUSE_AFTER_MS = 500
+ABNORMAL_CHAR_PAUSE_WARN_MS = 180.0
 DEFAULT_FPS = 30
 VOICE_TARGET_LUFS = -14.0
 VOICE_TARGET_TP = -1.5
@@ -142,6 +152,20 @@ _TTS_ZH_SPACE_RE = re.compile(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])")
 _TTS_ZH_PUNCT_SPACE_RE = re.compile(
     r"(?<=[\u4e00-\u9fffA-Za-z0-9%])\s+(?=[，。！？；：、])|(?<=[，。！？；：、])\s+(?=[\u4e00-\u9fffA-Za-z0-9%])"
 )
+_SENTENCE_END_PUNCT_RE = re.compile(r"[。？！…?!.][”’\"'）)\]】》]*$")
+_DANGLING_TAIL_PUNCT_RE = re.compile(r"([，、；：,;:])([”’\"'）)\]】》]*)$")
+_TRAILING_CLOSERS_RE = re.compile(r"([”’\"'）)\]】》]+)$")
+_TRAILING_SSML_TAG_RE = re.compile(r"((?:\s*<(?:break\b[^<>]*/?|/speak)>)+)\s*$", re.IGNORECASE)
+_NUM_SPAN_TOKEN_RE = re.compile(
+    r"(?<![\w/])\d{1,4}\s*/\s*\d{1,5}(?=[^\d/]|$)|\d+(?:\.\d+)?\s*%|\b(?:19|20)\d{2}(?=年)|\d+\.\d+|\d+"
+)
+_SSML_BREAK_RE = re.compile(r"<break\b[^<>]*/?>", re.IGNORECASE)
+_PAUSE_TRAIL_PUNCT_RE = re.compile(r"[，。！？；：、,.!?;:…—\-”’\"'）)\]】》/]+$")
+_PAUSE_LEAD_PUNCT_RE = re.compile(r"^[，。！？；：、,.!?;:…—\-“‘\"'（(\[【《/]+")
+_PAUSE_BETWEEN_PUNCT_RE = re.compile(r"[，。！？；：、,.!?;:…—\-“”‘’\"'（）()\[\]【】《》/\s]")
+_ZH_TAIL_RE = re.compile(r"[\u4e00-\u9fff]$")
+_ZH_HEAD_RE = re.compile(r"^[\u4e00-\u9fff]")
+_CLAUSE_STOP_RE = re.compile(r"[，。！？；：、,.!?;:…\s]")
 
 
 def sanitize_tts_text(text: str) -> str:
@@ -286,6 +310,44 @@ def _join_scene_tts_lines(tts_lines: list[str]) -> str:
                     parts.append("，")
         parts.append(seg)
     return protect_tts_phrases(sanitize_tts_text("".join(parts)))
+
+
+def _ensure_complete_sentence_tts(tts_text: str) -> tuple[str, str | None]:
+    """Ensure whole-scene TTS unit terminates with sentence-final punctuation for natural falling prosody."""
+    stripped = tts_text.strip()
+    if not stripped:
+        return tts_text, None
+
+    trailing_ssml = ""
+    core = stripped
+    m_ssml = _TRAILING_SSML_TAG_RE.search(stripped)
+    if m_ssml:
+        core = stripped[: m_ssml.start()].rstrip()
+        trailing_ssml = m_ssml.group(1)
+        if not core:
+            return stripped, None
+
+    if _SENTENCE_END_PUNCT_RE.search(core):
+        return stripped, None
+
+    m_dangle = _DANGLING_TAIL_PUNCT_RE.search(core)
+    if m_dangle:
+        bad_p = m_dangle.group(1)
+        fixed_core = f"{core[:m_dangle.start()]}。{m_dangle.group(2)}"
+        return (
+            f"{fixed_core}{trailing_ssml}",
+            f"分镜口播末尾为悬空标点'{bad_p}'，已自动归一为句号'。'以保证整句合成自然落调",
+        )
+
+    m_close = _TRAILING_CLOSERS_RE.search(core)
+    if m_close:
+        fixed_core = f"{core[:m_close.start()]}。{m_close.group(1)}"
+    else:
+        fixed_core = f"{core}。"
+    return (
+        f"{fixed_core}{trailing_ssml}",
+        "分镜口播未以完整句末标点(。？！)收束，已自动补齐句号'。'以保证整句合成自然落调",
+    )
 
 
 def _count_spoken_units(display_text: str) -> int:
@@ -524,6 +586,67 @@ def _build_norm_with_char_map(text: str) -> tuple[str, list[int | None]]:
             char_to_norm[pos] = len(norm_chars)
             norm_chars.append(text[pos].lower())
     return "".join(norm_chars), char_to_norm
+
+
+def _build_norm_with_char_spans(
+    text: str,
+    normalize_numbers: bool = False,
+) -> tuple[str, list[tuple[int, int]]]:
+    """Normalize text for alignment and map each source char index to (norm_start, norm_end)."""
+    if not text:
+        return "", []
+    if not normalize_numbers:
+        norm_str, char_map = _build_norm_with_char_map(text)
+        spans: list[tuple[int, int]] = []
+        cursor = 0
+        for ni in char_map:
+            if ni is not None:
+                spans.append((ni, ni + 1))
+                cursor = ni + 1
+            else:
+                spans.append((cursor, cursor))
+        return norm_str, spans
+
+    norm_parts: list[str] = []
+    spans = [(0, 0)] * len(text)
+    norm_cursor = 0
+    last_end = 0
+
+    def _push_plain(start_i: int, end_i: int) -> None:
+        nonlocal norm_cursor
+        for pos in range(start_i, end_i):
+            c_norm = _normalize_for_align(text[pos], normalize_numbers=False)
+            n_end = norm_cursor + len(c_norm)
+            spans[pos] = (norm_cursor, n_end)
+            if c_norm:
+                norm_parts.append(c_norm)
+            norm_cursor = n_end
+
+    for m in _NUM_SPAN_TOKEN_RE.finditer(text):
+        _push_plain(last_end, m.start())
+        tok = m.group(0)
+        is_year_stem = m.end() < len(text) and text[m.end()] == "年" and bool(re.fullmatch(r"(?:19|20)\d{2}", tok))
+        spoken_num = normalize_zh_numbers_for_tts(tok + "年")[:-1] if is_year_stem else normalize_zh_numbers_for_tts(tok)
+        rep_norm = _normalize_for_align(spoken_num, normalize_numbers=False)
+        r_len = len(rep_norm)
+        t_len = max(1, m.end() - m.start())
+        if rep_norm:
+            norm_parts.append(rep_norm)
+        for k, pos in enumerate(range(m.start(), m.end())):
+            if r_len == 0:
+                spans[pos] = (norm_cursor, norm_cursor)
+            else:
+                sub_s = norm_cursor + (k * r_len) // t_len
+                sub_e = norm_cursor + ((k + 1) * r_len) // t_len
+                if sub_e <= sub_s:
+                    sub_s = min(norm_cursor + r_len - 1, sub_s)
+                    sub_e = sub_s + 1
+                spans[pos] = (sub_s, sub_e)
+        norm_cursor += r_len
+        last_end = m.end()
+
+    _push_plain(last_end, len(text))
+    return "".join(norm_parts), spans
 
 
 def _build_wb_timeline(
@@ -841,11 +964,99 @@ def _synthesize_or_load_cached_scene_tts(
     return scene_wav, scene_frames, boundaries, hash_key, cached, used_backend
 
 
-def _clamp_inter_scene_pause(pause_ms: int, is_final: bool = False) -> int:
-    """Keep inter-scene pauses within 250-350ms (final scene 350-500ms for smooth outro fade)."""
+def _extract_scene_chapters(
+    scenes: list[dict[str, Any]],
+    root_payload: dict[str, Any] | None = None,
+) -> list[str]:
+    """Resolve per-scene chapter labels from scene.chapter/chapterId or root/videoConfig.chapters."""
+    n = len(scenes)
+    if n == 0:
+        return []
+
+    def _ffill(labels: list[str]) -> list[str]:
+        prev = next((c for c in labels if c), "")
+        out: list[str] = []
+        for ch in labels:
+            prev = ch or prev
+            out.append(prev)
+        return out
+
+    direct = [
+        str((sc.get("chapter") or sc.get("chapterId") or "") if isinstance(sc, dict) else "").strip()
+        for sc in scenes
+    ]
+    if any(direct):
+        return _ffill(direct)
+
+    if isinstance(root_payload, dict):
+        vc = root_payload.get("videoConfig") if isinstance(root_payload.get("videoConfig"), dict) else {}
+        explicit_chs = root_payload.get("chapters") or vc.get("chapters")
+        if isinstance(explicit_chs, list) and explicit_chs:
+            mapped = [""] * n
+            ch_len = len(explicit_chs)
+            for idx, ch_item in enumerate(explicit_chs):
+                if not isinstance(ch_item, dict):
+                    continue
+                label = str(ch_item.get("label") or "").strip()
+                if not label:
+                    continue
+                raw_s = ch_item.get("startSceneIndex", ch_item.get("startScene"))
+                raw_e = ch_item.get("endSceneIndex", ch_item.get("endScene"))
+                auto_s = min(n - 1, (idx * n) // ch_len)
+                auto_e = max(auto_s, min(n - 1, ((idx + 1) * n) // ch_len - 1))
+                s_i = max(0, min(n - 1, int(raw_s) if isinstance(raw_s, int) else auto_s))
+                e_i = max(s_i, min(n - 1, int(raw_e) if isinstance(raw_e, int) else (s_i if isinstance(raw_s, int) else auto_e)))
+                for pos in range(s_i, e_i + 1):
+                    mapped[pos] = label
+            if any(mapped):
+                return _ffill(mapped)
+
+    return [""] * n
+
+
+def _resolve_tier_scene_pause(
+    raw_pause_ms: int | None,
+    pause_before_ms: int = 0,
+    is_final: bool = False,
+    is_cross_chapter: bool = False,
+    has_explicit_chapters: bool = False,
+) -> tuple[int, str]:
+    """Resolve 3-tier inter-scene silence and enforce scene_duration >= audio_duration + 300ms."""
+    eff_raw = DEFAULT_PAUSE_AFTER_MS if raw_pause_ms is None else int(raw_pause_ms)
+    anti_clip_floor = max(0, MIN_SCENE_TAIL_BUFFER_MS - max(0, int(pause_before_ms)))
+
     if is_final:
-        return max(MIN_FINAL_PAUSE_AFTER_MS, min(MAX_FINAL_PAUSE_AFTER_MS, int(pause_ms)))
-    return max(MIN_INTER_SCENE_PAUSE_MS, min(MAX_INTER_SCENE_PAUSE_MS, int(pause_ms)))
+        base = max(MIN_FINAL_PAUSE_AFTER_MS, min(MAX_FINAL_PAUSE_AFTER_MS, eff_raw))
+        return max(base, anti_clip_floor), "final_outro"
+
+    if is_cross_chapter:
+        if raw_pause_ms is None or eff_raw <= DEFAULT_PAUSE_AFTER_MS:
+            base = CROSS_CHAPTER_PAUSE_DEFAULT_MS
+        else:
+            base = max(CROSS_CHAPTER_PAUSE_MIN_MS, min(CROSS_CHAPTER_PAUSE_MAX_MS, eff_raw))
+        return max(base, anti_clip_floor), "cross_chapter"
+
+    if has_explicit_chapters:
+        if raw_pause_ms is None or eff_raw == DEFAULT_PAUSE_AFTER_MS:
+            base = SAME_CHAPTER_BREATH_TARGET_MS
+        else:
+            base = max(SAME_CHAPTER_BREATH_MIN_MS, min(SAME_CHAPTER_BREATH_MAX_MS, eff_raw))
+        return max(base, anti_clip_floor), "same_chapter"
+
+    base = max(MIN_INTER_SCENE_PAUSE_MS, min(MAX_INTER_SCENE_PAUSE_MS, eff_raw))
+    return max(base, anti_clip_floor), "legacy_inter_scene"
+
+
+def _clamp_inter_scene_pause(pause_ms: int, is_final: bool = False) -> int:
+    """Backward-compatible pause clamp wrapper preserving >=300ms scene tail buffer."""
+    resolved_ms, _ = _resolve_tier_scene_pause(
+        raw_pause_ms=pause_ms,
+        pause_before_ms=0,
+        is_final=is_final,
+        is_cross_chapter=False,
+        has_explicit_chapters=False,
+    )
+    return resolved_ms
 
 
 def _apply_edge_afade_wav(in_wav: Path, out_wav: Path, fade_ms: float = 15.0) -> int:
@@ -888,10 +1099,10 @@ def _run_silero_vad_trim_batch(
                 {
                     "lead_pad_ms": 20.0,
                     "tail_pad_ms": 35.0,
-                    "comma_max_ms": 135.0,
-                    "comma_target_ms": 105.0,
-                    "breath_max_ms": 230.0,
-                    "breath_target_ms": 175.0,
+                    "comma_max_ms": float(SAME_CHAPTER_BREATH_MAX_MS),
+                    "comma_target_ms": float(SAME_CHAPTER_BREATH_TARGET_MS),
+                    "breath_max_ms": float(SAME_CHAPTER_BREATH_MAX_MS),
+                    "breath_target_ms": float(SAME_CHAPTER_BREATH_TARGET_MS),
                     "fade_ms": 15.0,
                     "items": [
                         {"scene_id": sid, "in_wav": str(in_w), "out_wav": str(out_w)}
@@ -939,7 +1150,7 @@ def _run_silero_vad_trim_batch(
                 "-i",
                 str(in_w),
                 "-af",
-                "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-42dB:stop_periods=-1:stop_duration=0.26:stop_threshold=-42dB",
+                "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-42dB:stop_periods=-1:stop_duration=0.28:stop_threshold=-42dB",
                 "-ar",
                 str(SAMPLE_RATE),
                 "-ac",
@@ -1196,18 +1407,34 @@ def _extract_highlight_timings(
     sub_start_ms: int,
     sub_end_ms: int,
     normalize_numbers: bool = False,
+    sub_char_spans: list[tuple[int, int]] | None = None,
+    sub_expected_to_wb: list[int | None] | None = None,
+    wb_times_precomputed: list[tuple[float, float]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Compute stable-ts word-level trigger timestamps (30ms pre-roll) for subtitle highlights."""
+    """Compute word-level trigger timestamps (30ms pre-roll) for subtitle highlights within the subtitle's slice."""
     items = _normalize_highlights_list(raw_highlights)
     if not items or not zh_text:
         return []
 
-    wb_stream, wb_times = _build_wb_timeline(scene_boundaries, normalize_numbers=normalize_numbers)
-    sub_norm, sub_char_to_norm = _build_norm_with_char_map(zh_text)
-    if not wb_times or not sub_norm:
+    if wb_times_precomputed is not None:
+        wb_times = wb_times_precomputed
+        wb_stream = ""
+    else:
+        wb_stream, wb_times = _build_wb_timeline(scene_boundaries, normalize_numbers=normalize_numbers)
+    if not wb_times:
         return []
 
-    sub_to_wb = _map_stream_to_wb(sub_norm, wb_stream)
+    if sub_char_spans is not None and sub_expected_to_wb is not None:
+        char_spans = sub_char_spans
+        sub_to_wb = sub_expected_to_wb
+    else:
+        if not wb_stream:
+            wb_stream, _ = _build_wb_timeline(scene_boundaries, normalize_numbers=normalize_numbers)
+        sub_norm, char_spans = _build_norm_with_char_spans(zh_text, normalize_numbers=normalize_numbers)
+        if not sub_norm:
+            return []
+        sub_to_wb = _map_stream_to_wb(sub_norm, wb_stream)
+
     results: list[dict[str, Any]] = []
     for hl in items:
         word = hl["word"]
@@ -1215,12 +1442,15 @@ def _extract_highlight_timings(
         if idx < 0:
             # Silent degradation if highlight word does not match subtitle text
             continue
-        norm_indices = [
-            sub_char_to_norm[p]
-            for p in range(idx, min(len(sub_char_to_norm), idx + len(word)))
-            if sub_char_to_norm[p] is not None
-        ]
-        wb_hits = [sub_to_wb[ni] for ni in norm_indices if sub_to_wb[ni] is not None]
+        end_char_idx = min(len(char_spans), idx + len(word))
+        if end_char_idx <= idx:
+            continue
+        norm_indices: list[int] = []
+        for pos in range(idx, end_char_idx):
+            ns, ne = char_spans[pos]
+            for ni in range(ns, min(len(sub_to_wb), ne)):
+                norm_indices.append(ni)
+        wb_hits = [sub_to_wb[ni] for ni in norm_indices if 0 <= ni < len(sub_to_wb) and sub_to_wb[ni] is not None]
         if not wb_hits:
             continue
         w_start = round(wb_times[wb_hits[0]][0]) + speech_offset_ms
@@ -1282,6 +1512,141 @@ def _split_global_words_to_scenes(
             }
         )
     return per_scene
+
+
+def _rescale_fallback_boundaries(
+    fallback_bounds: list[dict[str, Any]],
+    raw_frames: int,
+    post_vad_audio_ms: float,
+) -> list[dict[str, Any]]:
+    """Proportionally rescale pre-VAD Edge TTS WordBoundary timestamps onto post-VAD scene speech duration."""
+    if not fallback_bounds:
+        return []
+    max_bound_end = max(
+        (float(b.get("offset_ms", 0.0)) + float(b.get("duration_ms", 0.0)) for b in fallback_bounds),
+        default=0.0,
+    )
+    raw_ms = max(1.0, (raw_frames * 1000.0 / SAMPLE_RATE) if raw_frames > 0 else max_bound_end, max_bound_end)
+    target_ms = max(20.0, float(post_vad_audio_ms))
+    ratio = target_ms / raw_ms
+    scaled: list[dict[str, Any]] = []
+    for b in fallback_bounds:
+        txt = str(b.get("text") or "")
+        if not txt:
+            continue
+        s_ms = max(0.0, min(target_ms - 10.0, float(b.get("offset_ms", 0.0)) * ratio))
+        d_ms = max(10.0, min(target_ms - s_ms, float(b.get("duration_ms", 10.0)) * ratio))
+        scaled.append(
+            {
+                "text": txt,
+                "offset_ms": round(s_ms, 3),
+                "duration_ms": round(d_ms, 3),
+            }
+        )
+    return scaled
+
+
+def _detect_abnormal_char_pauses(
+    scene_id: str,
+    boundaries: list[dict[str, Any]],
+    display_text: str,
+    alignment_backend: str | None,
+    scene_start_ms: int = 0,
+    speech_offset_ms: int = 0,
+    threshold_ms: float = ABNORMAL_CHAR_PAUSE_WARN_MS,
+) -> list[dict[str, Any]]:
+    """Detect >180ms pauses between adjacent Chinese characters at non-punctuation positions (stable-ts char-level only)."""
+    if alignment_backend != "stable-ts+mlx_whisper" or len(boundaries) < 2 or not display_text:
+        return []
+
+    ref_text = protect_tts_phrases(normalize_zh_numbers_for_tts(_SSML_BREAK_RE.sub("，", display_text))).strip()
+    ref_alnum = [(m.group(0).lower(), m.start()) for m in re.finditer(r"[\u4e00-\u9fffA-Za-z0-9]", ref_text)]
+    if len(ref_alnum) < 2:
+        return []
+    ref_stream = "".join(ch for ch, _ in ref_alnum)
+
+    tok_stream_parts: list[str] = []
+    tok_ranges: list[tuple[int, int]] = []
+    cursor = 0
+    for b in boundaries:
+        raw_tok = str(b.get("text") or "").strip()
+        alnum = "".join(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", raw_tok)).lower()
+        tok_ranges.append((cursor, cursor + len(alnum)))
+        if alnum:
+            tok_stream_parts.append(alnum)
+        cursor += len(alnum)
+
+    tok_stream = "".join(tok_stream_parts)
+    if not tok_stream:
+        return []
+    tok_to_ref = _map_stream_to_wb(tok_stream, ref_stream)
+
+    warnings_out: list[dict[str, Any]] = []
+    for i in range(1, len(boundaries)):
+        prev_tok = boundaries[i - 1]
+        curr_tok = boundaries[i]
+        prev_raw = str(prev_tok.get("text") or "").strip()
+        curr_raw = str(curr_tok.get("text") or "").strip()
+        if not prev_raw or not curr_raw:
+            continue
+        if _PAUSE_TRAIL_PUNCT_RE.search(prev_raw) or _PAUSE_LEAD_PUNCT_RE.search(curr_raw):
+            continue
+        if not _ZH_TAIL_RE.search(prev_raw) or not _ZH_HEAD_RE.search(curr_raw):
+            continue
+
+        prev_end_ms = float(prev_tok.get("offset_ms", 0.0)) + float(prev_tok.get("duration_ms", 0.0))
+        curr_start_ms = float(curr_tok.get("offset_ms", 0.0))
+        gap_ms = round(curr_start_ms - prev_end_ms, 1)
+        if gap_ms <= threshold_ms:
+            continue
+
+        p_rng = tok_ranges[i - 1]
+        c_rng = tok_ranges[i]
+        if p_rng[1] <= p_rng[0] or c_rng[1] <= c_rng[0]:
+            continue
+        left_ref_idx = tok_to_ref[p_rng[1] - 1]
+        right_ref_idx = tok_to_ref[c_rng[0]]
+        if left_ref_idx is None or right_ref_idx is None or right_ref_idx <= left_ref_idx:
+            continue
+
+        pos_l = ref_alnum[left_ref_idx][1]
+        pos_r = ref_alnum[right_ref_idx][1]
+        if _PAUSE_BETWEEN_PUNCT_RE.search(ref_text[pos_l + 1 : pos_r]):
+            continue
+
+        ch_l, ch_r = prev_raw[-1], curr_raw[0]
+        ctx_start = pos_l
+        while ctx_start > 0 and (pos_l - ctx_start) < 3 and not _CLAUSE_STOP_RE.match(ref_text[ctx_start - 1]):
+            ctx_start -= 1
+        ctx_end = pos_r + 1
+        while ctx_end < len(ref_text) and (ctx_end - pos_r) < 4 and not _CLAUSE_STOP_RE.match(ref_text[ctx_end]):
+            ctx_end += 1
+
+        left_ctx = ref_text[ctx_start : pos_l + 1]
+        right_ctx = ref_text[pos_r:ctx_end]
+        marked_context = f"{left_ctx}|{right_ctx}"
+        scene_at_ms = max(0, round(prev_end_ms + speech_offset_ms))
+        global_at_ms = max(0, round(scene_start_ms + speech_offset_ms + prev_end_ms))
+
+        print(
+            f"[audio_engine PAUSE WARN] {scene_id}: 非标点相邻汉字异常停顿 {gap_ms:.0f}ms "
+            f"(>{threshold_ms:.0f}ms) @ {global_at_ms}ms — 词语定位「{marked_context}」('{ch_l}'→'{ch_r}')",
+            file=sys.stderr,
+        )
+        warnings_out.append(
+            {
+                "scene_id": scene_id,
+                "left_char": ch_l,
+                "right_char": ch_r,
+                "word_context": marked_context,
+                "clause_snippet": f"{left_ctx}{right_ctx}",
+                "gap_ms": gap_ms,
+                "scene_at_ms": scene_at_ms,
+                "global_at_ms": global_at_ms,
+            }
+        )
+
+    return warnings_out
 
 
 def _prepare_scene_subtitles_max14(
@@ -1539,21 +1904,31 @@ def synthesize_scenes_cached(
 
         prepped_scenes: list[dict[str, Any]] = []
         mlx_specs: list[tuple[int, str, str]] = []
+        phrase_warnings: list[dict[str, Any]] = []
         total_scene_count = len(scenes)
+        scene_chapters = _extract_scene_chapters(scenes)
+        has_explicit_chapters = any(bool(ch) for ch in scene_chapters)
         for s_idx, scene in enumerate(scenes):
             scene_id = str(scene.get("id") or f"scene_{s_idx + 1}")
             visual_type = str(scene.get("visualType") or "")
-            raw_pause = int(
-                scene.get("pauseAfterMs")
-                if scene.get("pauseAfterMs") is not None
-                else default_pause_after_ms
+            raw_pause_val = scene.get("pauseAfterMs")
+            raw_pause = int(raw_pause_val if raw_pause_val is not None else default_pause_after_ms)
+            is_final_scene = s_idx == total_scene_count - 1
+            is_cross_chapter = bool(
+                has_explicit_chapters
+                and not is_final_scene
+                and scene_chapters[s_idx] != scene_chapters[s_idx + 1]
             )
-            pause_after_ms = _clamp_inter_scene_pause(raw_pause, is_final=(s_idx == total_scene_count - 1))
+            pause_after_ms, pause_tier = _resolve_tier_scene_pause(
+                raw_pause_ms=raw_pause if raw_pause_val is not None else None,
+                pause_before_ms=0,
+                is_final=is_final_scene,
+                is_cross_chapter=is_cross_chapter,
+                has_explicit_chapters=has_explicit_chapters,
+            )
             raw_lines = scene.get("lines") or []
             tts_pieces: list[str] = []
             display_pieces: list[str] = []
-            line_norms_raw: list[str] = []
-            line_norms_num: list[str] = []
             prepared_lines: list[dict[str, Any]] = []
             for l_item in raw_lines:
                 raw_text = str(l_item.get("raw") or "")
@@ -1566,30 +1941,67 @@ def synthesize_scenes_cached(
 
                 tts_pieces.append(tts_piece)
                 display_pieces.append(strip_polyphone_marks(raw_text).strip())
-                line_norms_raw.append(_normalize_for_align(tts_piece, normalize_numbers=False))
-                line_norms_num.append(_normalize_for_align(tts_piece, normalize_numbers=True))
                 total_spoken_chars += _count_spoken_units(raw_text)
 
-                prepared_lines.append(
-                    {
-                        "raw": raw_text,
-                        "zh": zh_display,
-                        "en": en_display,
-                        "tts": tts_piece,
-                        "highlights": highlights,
-                    }
-                )
+                if _count_zh_display_len(zh_display) <= MAX_ZH_SUBTITLE_LINE_CHARS:
+                    prepared_lines.append(
+                        {
+                            "raw": raw_text,
+                            "zh": zh_display,
+                            "en": en_display,
+                            "tts": tts_piece,
+                            "highlights": highlights,
+                        }
+                    )
+                else:
+                    split_subs = _prepare_scene_subtitles_max14(
+                        [{"zh": zh_display, "en": en_display, "highlights": highlights}],
+                        zh_display,
+                    )
+                    for sub_chunk in split_subs:
+                        chunk_zh = str(sub_chunk.get("zh") or "")
+                        prepared_lines.append(
+                            {
+                                "raw": chunk_zh,
+                                "zh": chunk_zh,
+                                "en": clean_en(str(sub_chunk.get("en") or "")),
+                                "tts": render_tts_text(chunk_zh).strip(),
+                                "highlights": list(sub_chunk.get("highlights") or []),
+                            }
+                        )
 
-            scene_tts_text = _join_scene_tts_lines(tts_pieces)
-            scene_display_text = _join_scene_tts_lines(display_pieces) or scene_tts_text
+            raw_scene_tts = _join_scene_tts_lines(tts_pieces)
+            scene_tts_text, sent_warn = _ensure_complete_sentence_tts(raw_scene_tts)
+            if sent_warn:
+                phrase_warnings.append({"scene_id": scene_id, "issues": [sent_warn]})
+                print(f"[audio_engine WARN] {scene_id}: {sent_warn}", file=sys.stderr)
+            scene_display_text = _join_scene_tts_lines(display_pieces) or raw_scene_tts
+            line_norms_raw: list[str] = []
+            line_norms_num: list[str] = []
+            line_spans_raw: list[list[tuple[int, int]]] = []
+            line_spans_num: list[list[tuple[int, int]]] = []
+            for p in prepared_lines:
+                nr, sr = _build_norm_with_char_spans(p["zh"], normalize_numbers=False)
+                nn, sn = _build_norm_with_char_spans(p["zh"], normalize_numbers=True)
+                line_norms_raw.append(nr)
+                line_spans_raw.append(sr)
+                line_norms_num.append(nn)
+                line_spans_num.append(sn)
             prepped_scenes.append(
                 {
                     "scene": scene,
                     "scene_id": scene_id,
+                    "chapter": scene_chapters[s_idx],
+                    "pause_tier": pause_tier,
+                    "entered_new_chapter": bool(
+                        has_explicit_chapters and s_idx > 0 and scene_chapters[s_idx] != scene_chapters[s_idx - 1]
+                    ),
                     "visual_type": visual_type,
                     "pause_after_ms": pause_after_ms,
                     "line_norms_raw": line_norms_raw,
                     "line_norms_num": line_norms_num,
+                    "line_spans_raw": line_spans_raw,
+                    "line_spans_num": line_spans_num,
                     "prepared_lines": prepared_lines,
                     "scene_tts_text": scene_tts_text,
                     "scene_display_text": scene_display_text,
@@ -1637,6 +2049,7 @@ def synthesize_scenes_cached(
             raw_scene_records.append(
                 {
                     "ps": ps,
+                    "raw_frames": _raw_frames,
                     "hash_key": hash_key,
                     "cached": cached,
                     "used_backend": used_backend,
@@ -1663,7 +2076,10 @@ def synthesize_scenes_cached(
             pcm_segments.append(scene_pcm)
 
             pause_after_ms = ps["pause_after_ms"]
-            pause_frames = round(pause_after_ms * SAMPLE_RATE / 1000.0)
+            min_buffer_samples = round(MIN_SCENE_TAIL_BUFFER_MS * SAMPLE_RATE / 1000.0)
+            pause_frames = max(min_buffer_samples, round(pause_after_ms * SAMPLE_RATE / 1000.0))
+            pause_after_ms = round(pause_frames * 1000.0 / SAMPLE_RATE)
+            ps["pause_after_ms"] = pause_after_ms
             if pause_frames > 0:
                 pcm_segments.append(b"\x00" * (pause_frames * CHANNELS * SAMPLE_WIDTH))
 
@@ -1724,6 +2140,7 @@ def synthesize_scenes_cached(
         all_lines_flat: list[dict[str, Any]] = []
         all_sfx_cues: list[dict[str, Any]] = []
         speech_intervals_ms: list[list[int]] = []
+        abnormal_pause_warnings: list[dict[str, Any]] = []
 
         for s_idx, rec in enumerate(raw_scene_records):
             ps = rec["ps"]
@@ -1734,21 +2151,59 @@ def synthesize_scenes_cached(
             prepared_lines = ps["prepared_lines"]
             scene_tts_text = ps["scene_tts_text"]
 
-            boundaries = per_scene_boundaries.get(s_idx) or []
+            stable_bounds = per_scene_boundaries.get(s_idx) or []
+            scene_pause_warns = _detect_abnormal_char_pauses(
+                scene_id=scene_id,
+                boundaries=stable_bounds,
+                display_text=ps["scene_display_text"],
+                alignment_backend=align_res.get("backend"),
+                scene_start_ms=win["scene_start_ms"],
+                speech_offset_ms=0,
+            )
+            abnormal_pause_warnings.extend(scene_pause_warns)
+
+            boundaries = stable_bounds
+            if not boundaries and rec["fallback_bounds"]:
+                boundaries = _rescale_fallback_boundaries(
+                    rec["fallback_bounds"],
+                    rec["raw_frames"],
+                    win["speech_audio_ms"],
+                )
             use_num_norm = bool(boundaries) or (rec["used_backend"] == "mlx_clone")
             line_norms = ps["line_norms_num"] if use_num_norm else ps["line_norms_raw"]
+            line_spans = ps["line_spans_num"] if use_num_norm else ps["line_spans_raw"]
             rel_spans = _align_lines_to_boundaries(
                 line_norms,
                 boundaries,
                 win["speech_audio_ms"],
                 normalize_numbers=use_num_norm,
             )
+            wb_stream_sc, wb_times_sc = _build_wb_timeline(boundaries, normalize_numbers=use_num_norm)
+            exp_to_wb_sc = _map_stream_to_wb("".join(line_norms), wb_stream_sc) if wb_times_sc else []
 
             scene_lines_out: list[dict[str, Any]] = []
+            norm_offset = 0
             for j, prep in enumerate(prepared_lines):
                 rel_start_ms, rel_speech_end_ms = rel_spans[j]
+                seg_len = len(line_norms[j])
+                sub_wb_slice = exp_to_wb_sc[norm_offset : norm_offset + seg_len] if exp_to_wb_sc else None
+                norm_offset += seg_len
                 abs_start_ms = round(win["scene_start_ms"] + rel_start_ms)
                 abs_speech_end_ms = round(win["scene_start_ms"] + rel_speech_end_ms)
+                rel_s_int = max(0, round(rel_start_ms))
+                rel_e_int = max(rel_s_int + 80, round(rel_speech_end_ms))
+                hl_timings = _extract_highlight_timings(
+                    zh_text=prep["zh"],
+                    raw_highlights=prep.get("highlights"),
+                    scene_boundaries=boundaries,
+                    speech_offset_ms=0,
+                    sub_start_ms=rel_s_int,
+                    sub_end_ms=rel_e_int,
+                    normalize_numbers=use_num_norm,
+                    sub_char_spans=line_spans[j],
+                    sub_expected_to_wb=sub_wb_slice,
+                    wb_times_precomputed=wb_times_sc,
+                )
                 line_obj = {
                     "index": len(all_lines_flat),
                     "scene_id": scene_id,
@@ -1758,6 +2213,7 @@ def synthesize_scenes_cached(
                     "end_ms": max(abs_start_ms + 100, abs_speech_end_ms),
                     "start_frame": round(abs_start_ms * fps / 1000.0),
                     "end_frame": round(max(abs_start_ms + 100, abs_speech_end_ms) * fps / 1000.0),
+                    "highlight_timings": hl_timings,
                 }
                 scene_lines_out.append(line_obj)
                 all_lines_flat.append(line_obj)
@@ -1798,12 +2254,16 @@ def synthesize_scenes_cached(
                     "volume": volume,
                     "sfx_path": str(sfx_file),
                 }
+                if ps["entered_new_chapter"] and offset_ms <= 60:
+                    cue_meta["is_chapter_transition"] = True
                 scene_sfx_out.append(cue_meta)
                 all_sfx_cues.append(cue_meta)
 
             scene_metas.append(
                 {
                     "id": scene_id,
+                    "chapter": ps["chapter"],
+                    "pause_tier": ps["pause_tier"],
                     "visualType": ps["visual_type"],
                     "cache_key": rec["hash_key"],
                     "cached": rec["cached"],
@@ -1817,6 +2277,7 @@ def synthesize_scenes_cached(
                     "start_frame": round(win["scene_start_ms"] * fps / 1000.0),
                     "end_frame": round(win["scene_end_ms"] * fps / 1000.0),
                     "vad_stats": win["vad_stats"],
+                    "abnormal_pause_warnings": scene_pause_warns,
                     "sfx_cues": scene_sfx_out,
                     "lines": scene_lines_out,
                 }
@@ -1853,6 +2314,8 @@ def synthesize_scenes_cached(
         "speech_chars_per_sec": speech_chars_per_sec,
         "cache_hits": cache_hits,
         "cache_misses": cache_misses,
+        "phrase_warnings": phrase_warnings,
+        "abnormal_pause_warnings": abnormal_pause_warnings,
         "whisper_qa_warnings": [],
         "voice_track_path": str(voice_track_path),
         "word_timestamps": global_words,
@@ -2064,7 +2527,9 @@ def _build_ducking_envelope_f32(
 
 
 def _is_repetitive_transition_sfx(cue: dict[str, Any]) -> bool:
-    """Identify repetitive harsh page-turn/whoosh SFX cues to drop in v2.1 master mix."""
+    """Identify repetitive harsh page-turn/whoosh SFX cues to drop in v2.1 master mix (exempting cross-chapter transitions)."""
+    if cue.get("is_chapter_transition"):
+        return False
     sfx_type = str(cue.get("type") or cue.get("sound") or "").strip().lower()
     if sfx_type.endswith(".wav"):
         sfx_type = sfx_type[:-4]
@@ -2361,17 +2826,21 @@ def _align_storyboard_subtitles(
         return []
 
     line_norms: list[str] = []
+    line_char_spans: list[list[tuple[int, int]]] = []
     prepared: list[dict[str, Any]] = []
     for sub in raw_subs:
         zh_raw = str(sub.get("zh") or "")
         en_raw = str(sub.get("en") or "")
         highlights = list(sub.get("highlights") or [])
         zh_display = strip_polyphone_marks(zh_raw).strip()
-        line_norms.append(_normalize_for_align(zh_display, normalize_numbers=normalize_numbers))
+        zh_clean = clean_zh(zh_raw) or zh_display
+        sub_norm, sub_spans = _build_norm_with_char_spans(zh_clean, normalize_numbers=normalize_numbers)
+        line_norms.append(sub_norm)
+        line_char_spans.append(sub_spans)
         prepared.append(
             {
                 "raw": zh_raw,
-                "zh": clean_zh(zh_raw) or zh_display,
+                "zh": zh_clean,
                 "en": clean_en(en_raw),
                 "highlights": highlights,
             }
@@ -2383,6 +2852,13 @@ def _align_storyboard_subtitles(
         speech_audio_ms,
         normalize_numbers=normalize_numbers,
     )
+    wb_stream, wb_times = _build_wb_timeline(boundaries, normalize_numbers=normalize_numbers)
+    expected_to_wb = _map_stream_to_wb("".join(line_norms), wb_stream) if wb_times else []
+    sub_norm_offsets: list[int] = []
+    running_norm_offset = 0
+    for ln in line_norms:
+        sub_norm_offsets.append(running_norm_offset)
+        running_norm_offset += len(ln)
     n_subs = len(raw_subs)
     raw_bounds: list[tuple[int, int]] = []
     for j in range(n_subs):
@@ -2418,6 +2894,11 @@ def _align_storyboard_subtitles(
                 min(duration_in_frames, round(e_ms * fps / 1000.0)),
             )
 
+        sub_wb_slice = (
+            expected_to_wb[sub_norm_offsets[j] : sub_norm_offsets[j] + len(line_norms[j])]
+            if expected_to_wb
+            else None
+        )
         hl_timings = _extract_highlight_timings(
             zh_text=prepared[j]["zh"],
             raw_highlights=sub.get("highlights"),
@@ -2426,6 +2907,9 @@ def _align_storyboard_subtitles(
             sub_start_ms=s_ms,
             sub_end_ms=e_ms,
             normalize_numbers=normalize_numbers,
+            sub_char_spans=line_char_spans[j],
+            sub_expected_to_wb=sub_wb_slice,
+            wb_times_precomputed=wb_times,
         )
 
         sub["zh"] = prepared[j]["zh"]
@@ -2540,6 +3024,8 @@ def process_storyboard(
         mlx_specs: list[tuple[int, str, str]] = []
         phrase_warnings: list[dict[str, Any]] = []
         total_scene_count = len(storyboard["scenes"])
+        scene_chapters = _extract_scene_chapters(storyboard["scenes"], root_payload=storyboard)
+        has_explicit_chapters = any(bool(ch) for ch in scene_chapters)
         for s_idx, scene in enumerate(storyboard["scenes"]):
             if not isinstance(scene, dict):
                 raise ValueError(f"Storyboard scenes[{s_idx}] must be an object")
@@ -2547,12 +3033,6 @@ def process_storyboard(
             scene_id = str(scene.get("sceneId") or scene.get("id") or f"S{s_idx + 1}").strip()
             safe_scene_stem = re.sub(r"[\\/]+", "_", scene_id)
             visual_template = str(scene.get("visualTemplate") or scene.get("visualType") or "")
-            raw_pause = int(
-                scene.get("pauseAfterMs")
-                if scene.get("pauseAfterMs") is not None
-                else eff_default_pause
-            )
-            pause_after_ms = _clamp_inter_scene_pause(raw_pause, is_final=(s_idx == total_scene_count - 1))
             raw_pause_before = scene.get("pauseBeforeFrames")
             pause_before_frames_video = (
                 max(0, int(raw_pause_before))
@@ -2560,11 +3040,29 @@ def process_storyboard(
                 else 0
             )
             pause_before_ms = round(pause_before_frames_video * 1000.0 / eff_fps) if pause_before_frames_video > 0 else 0
+            raw_pause_val = scene.get("pauseAfterMs")
+            raw_pause = int(raw_pause_val if raw_pause_val is not None else eff_default_pause)
+            is_final_scene = s_idx == total_scene_count - 1
+            is_cross_chapter = bool(
+                has_explicit_chapters
+                and not is_final_scene
+                and scene_chapters[s_idx] != scene_chapters[s_idx + 1]
+            )
+            pause_after_ms, pause_tier = _resolve_tier_scene_pause(
+                raw_pause_ms=raw_pause if raw_pause_val is not None else None,
+                pause_before_ms=pause_before_ms,
+                is_final=is_final_scene,
+                is_cross_chapter=is_cross_chapter,
+                has_explicit_chapters=has_explicit_chapters,
+            )
             raw_narration = str(scene.get("narration") or "")
-            display_text, tts_text, display_to_tts_spans = _build_narration_char_maps(raw_narration)
-            if not tts_text.strip():
+            display_text, raw_tts_text, display_to_tts_spans = _build_narration_char_maps(raw_narration)
+            if not raw_tts_text.strip():
                 raise ValueError(f"Storyboard scene '{scene_id}' has empty narration.")
+            tts_text, sent_warn = _ensure_complete_sentence_tts(raw_tts_text)
             p_issues = check_tts_phrase_integrity(tts_text)
+            if sent_warn:
+                p_issues = [sent_warn, *p_issues]
             if p_issues:
                 phrase_warnings.append({"scene_id": scene_id, "issues": p_issues})
                 for p_msg in p_issues:
@@ -2577,6 +3075,11 @@ def process_storyboard(
                 {
                     "scene": scene,
                     "scene_id": scene_id,
+                    "chapter": scene_chapters[s_idx],
+                    "pause_tier": pause_tier,
+                    "entered_new_chapter": bool(
+                        has_explicit_chapters and s_idx > 0 and scene_chapters[s_idx] != scene_chapters[s_idx - 1]
+                    ),
                     "safe_scene_stem": safe_scene_stem,
                     "visual_template": visual_template,
                     "pause_after_ms": pause_after_ms,
@@ -2630,6 +3133,7 @@ def process_storyboard(
             raw_scene_records.append(
                 {
                     "ps": ps,
+                    "raw_frames": _raw_frames,
                     "hash_key": hash_key,
                     "cached": cached,
                     "used_backend": used_backend,
@@ -2661,6 +3165,11 @@ def process_storyboard(
             pause_before_samples = max(0, round(pause_before_ms * SAMPLE_RATE / 1000.0))
             pause_before_pcm = b"\x00" * (pause_before_samples * CHANNELS * SAMPLE_WIDTH)
             pause_frames = max(0, round(pause_after_ms * SAMPLE_RATE / 1000.0))
+            min_buffer_samples = round(MIN_SCENE_TAIL_BUFFER_MS * SAMPLE_RATE / 1000.0)
+            if pause_before_samples + pause_frames < min_buffer_samples:
+                pause_frames = min_buffer_samples - pause_before_samples
+                pause_after_ms = round(pause_frames * 1000.0 / SAMPLE_RATE)
+                ps["pause_after_ms"] = pause_after_ms
             pause_pcm = b"\x00" * (pause_frames * CHANNELS * SAMPLE_WIDTH)
             if pause_before_samples > 0:
                 pcm_segments.append(pause_before_pcm)
@@ -2752,6 +3261,7 @@ def process_storyboard(
         all_lines_flat: list[dict[str, Any]] = []
         all_sfx_cues: list[dict[str, Any]] = []
         speech_intervals_ms: list[list[int]] = []
+        abnormal_pause_warnings: list[dict[str, Any]] = []
 
         for s_idx, rec in enumerate(raw_scene_records):
             ps = rec["ps"]
@@ -2779,7 +3289,24 @@ def process_storyboard(
             end_frame = round(scene_end_ms * eff_fps / 1000.0)
             duration_in_frames = max(1, end_frame - start_frame)
 
-            boundaries = per_scene_boundaries.get(s_idx) or []
+            stable_bounds = per_scene_boundaries.get(s_idx) or []
+            scene_pause_warns = _detect_abnormal_char_pauses(
+                scene_id=scene_id,
+                boundaries=stable_bounds,
+                display_text=display_text,
+                alignment_backend=align_res.get("backend"),
+                scene_start_ms=scene_start_ms,
+                speech_offset_ms=speech_offset_ms,
+            )
+            abnormal_pause_warnings.extend(scene_pause_warns)
+
+            boundaries = stable_bounds
+            if not boundaries and rec["fallback_bounds"]:
+                boundaries = _rescale_fallback_boundaries(
+                    rec["fallback_bounds"],
+                    rec["raw_frames"],
+                    speech_audio_ms,
+                )
             captions: list[dict[str, Any]] = []
             for wb in boundaries:
                 c_start = max(0, round(float(wb["offset_ms"]) + speech_offset_ms))
@@ -2856,6 +3383,9 @@ def process_storyboard(
                 global_ms = max(0, scene_start_ms + at_ms)
                 sfx_file = _resolve_sfx_file(sound_stem, sfx_root)
 
+                is_ch_trans_cue = bool(
+                    ps["entered_new_chapter"] and trigger in ("", "scene_start", "transition")
+                )
                 trig_entry: dict[str, Any] = {
                     "sound": sound_stem,
                     "trigger": trigger,
@@ -2865,6 +3395,8 @@ def process_storyboard(
                 }
                 if trigger == "keyword" and kw:
                     trig_entry["triggerKeyword"] = kw
+                if is_ch_trans_cue:
+                    trig_entry["is_chapter_transition"] = True
                 sfx_triggers_ms.append(trig_entry)
 
                 cue_meta: dict[str, Any] = {
@@ -2880,6 +3412,8 @@ def process_storyboard(
                 }
                 if trigger == "keyword" and kw:
                     cue_meta["triggerKeyword"] = kw
+                if is_ch_trans_cue:
+                    cue_meta["is_chapter_transition"] = True
                 scene_sfx_meta.append(cue_meta)
                 all_sfx_cues.append(cue_meta)
 
@@ -2945,6 +3479,8 @@ def process_storyboard(
             scene_metas.append(
                 {
                     "id": scene_id,
+                    "chapter": ps["chapter"],
+                    "pause_tier": ps["pause_tier"],
                     "visualType": visual_template,
                     "cache_key": rec["hash_key"],
                     "cached": rec["cached"],
@@ -2958,6 +3494,7 @@ def process_storyboard(
                     "start_frame": start_frame,
                     "end_frame": end_frame,
                     "vad_stats": win["vad_stats"],
+                    "abnormal_pause_warnings": scene_pause_warns,
                     "audio_path": str(scene_out_wav),
                     "sfx_cues": scene_sfx_meta,
                     "lines": scene_lines_out,
@@ -2998,6 +3535,7 @@ def process_storyboard(
         "cache_hits": cache_hits,
         "cache_misses": cache_misses,
         "phrase_warnings": phrase_warnings,
+        "abnormal_pause_warnings": abnormal_pause_warnings,
         "whisper_qa_warnings": [],
         "voice_track_path": str(voice_track_path),
         "word_timestamps": global_words,

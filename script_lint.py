@@ -764,7 +764,7 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
 
     if no_punct_chars > 240:
         warnings.append(
-            f"口播总字数（去标点）{no_punct_chars} 字偏多（建议控制在 180~240 字，核心确保预估总时长 ≤ 60s 且无注水）。"
+            f"口播总字数（去标点）{no_punct_chars} 字偏多（建议控制在 180~240 字，确保无跑题或废话注水）。"
         )
     elif no_punct_chars < 145 and display_lines:
         warnings.append(
@@ -792,7 +792,9 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
     est_total_s = round(0.5 + est_speech_s + 0.35, 1) if display_lines else 0.0
     chars_per_sec = round(no_punct_chars / est_speech_s, 2) if est_speech_s > 0 else 0.0
     if est_total_s > 60.0:
-        errors.append(f"预估全片总时长 {est_total_s}s > 60.0s 硬上限，请精简口播。")
+        warnings.append(
+            f"预估全片总时长 {est_total_s}s > 60.0s 参考时长，请确认仅含必要事实拆解且无跑题/废话注水（严禁因语速/自然气口盲目砍核心事实）。"
+        )
 
     # Check opening rules & first sentence length (<= 18 chars recommended)
     joined_spoken = "\n".join(ln for _, ln in display_lines)

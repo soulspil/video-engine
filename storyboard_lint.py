@@ -705,16 +705,15 @@ class Linter:
 
             pause_ms = scene.get("pauseAfterMs")
             is_last = idx == len(scenes) - 1
-            min_p, max_p = (MIN_FINAL_PAUSE_AFTER_MS, 700) if is_last else (250, 500)
+            min_p, max_p = (MIN_FINAL_PAUSE_AFTER_MS, 700) if is_last else (220, 420)
             if isinstance(pause_ms, bool) or not isinstance(pause_ms, int) or not (min_p <= pause_ms <= max_p):
                 self.error(
                     f"{prefix}.pauseAfterMs",
-                    f"{'最后一幕须保留 >=350ms 尾音与 BGM 淡出缓冲，' if is_last else ''}停顿气口必须为 {min_p}~{max_p} 之间的整数毫秒，当前值: {pause_ms}",
-                )
-            elif not is_last and pause_ms > 350:
-                self.warn(
-                    f"{prefix}.pauseAfterMs",
-                    f"v2.1 场景切换停顿建议控制在 250~350ms 之间，当前值: {pause_ms}ms",
+                    (
+                        f"最后一幕须保留 >=350ms 尾音与 BGM 淡出缓冲，停顿气口必须为 {min_p}~{max_p} 之间的整数毫秒，当前值: {pause_ms}"
+                        if is_last
+                        else f"停顿气口必须为 {min_p}~{max_p} 之间的整数毫秒（同章推荐 220~350ms，跨章推荐 350~420ms），当前值: {pause_ms}"
+                    ),
                 )
 
             # TTS phrase integrity & physiological misconception checks on narration
@@ -740,16 +739,16 @@ class Linter:
                             f"{prefix}.narration",
                             f"台词断句提示：'{m_brk.group(0)}' 在“的”后有逗号，请确认是否属自然停顿而非短语割裂",
                         )
-                for level, syl, clause in find_long_unpunctuated_clauses(narration):
+                for level, cjk_cnt, clause in find_long_unpunctuated_clauses(narration):
                     if level == "error":
                         self.error(
                             f"{prefix}.narration",
-                            f"TTS 长意群防劈词违规：'{clause}' 连续 {syl} 音节无标点停顿（>=18），易导致换气失稳，请在自然语义边界加逗号",
+                            f"TTS 长意群防劈词违规：'{clause}' 连续 {cjk_cnt} 个汉字无标点停顿（>12），易导致换气失稳，请在自然语义边界加逗号",
                         )
                     else:
                         self.warn(
                             f"{prefix}.narration",
-                            f"TTS 意群偏长提示：'{clause}' 连续 {syl} 音节无标点停顿（>=14），建议在自然从句边界加逗号（切勿拆成 3~5 字碎逗号）",
+                            f"TTS 意群偏长提示：'{clause}' 连续 {cjk_cnt} 个汉字无标点停顿（>12），建议在自然从句边界加逗号（切勿拆成 3~5 字碎逗号）",
                         )
 
             # Collect visual strings for data-binding, misconception, and term-consistency checks
@@ -856,66 +855,113 @@ class Linter:
 
             # Zone 1 title presence, <=14 CJK single-line constraint & card-title deduplication
             tprops_z1 = scene.get("templateProps") if isinstance(scene.get("templateProps"), dict) else scene.get("props")
-            top_title_norms: set[str] = set()
-            for title_field in ("title", "zone1Title"):
-                raw_top_title = scene.get(title_field)
-                if isinstance(raw_top_title, str) and raw_top_title.strip():
-                    cjk_cnt = len(re.findall(r"[\u4e00-\u9fff]", raw_top_title))
-                    if cjk_cnt > 14:
-                        self.error(
-                            f"{prefix}.{title_field}",
-                            f"每幕顶部主标题必须控制在 14 个汉字以内（单行显示），当前 {cjk_cnt} 个汉字：'{raw_top_title.strip()}'",
-                        )
-                    top_title_norms.add(re.sub(r"\s+", "", raw_top_title))
-            if not top_title_norms and isinstance(on_screen, list) and on_screen and isinstance(on_screen[0], str) and on_screen[0].strip():
-                top_title_norms.add(re.sub(r"\s+", "", on_screen[0]))
+            hero_title_cfg = vc.get("heroTitle") if isinstance(vc, dict) and isinstance(vc.get("heroTitle"), dict) else {}
+            tprops_dict = tprops_z1 if isinstance(tprops_z1, dict) else {}
+            if idx == 0:
+                title_candidates: list[tuple[str, Any]] = [
+                    ("zone1Title", scene.get("zone1Title")),
+                    ("scene.title", scene.get("title")),
+                    ("videoConfig.heroTitle.title", hero_title_cfg.get("title")),
+                    ("root.title", data.get("title")),
+                    ("templateProps.headline", tprops_dict.get("headline")),
+                ]
+            else:
+                title_candidates = [
+                    ("zone1Title", scene.get("zone1Title")),
+                    ("scene.title", scene.get("title")),
+                    ("templateProps.headline", tprops_dict.get("headline")),
+                    ("templateProps.headerLabel", tprops_dict.get("headerLabel")),
+                    ("templateProps.headerTitle", tprops_dict.get("headerTitle")),
+                    ("templateProps.title", tprops_dict.get("title")),
+                    ("templateProps.calloutLabel", tprops_dict.get("calloutLabel")),
+                    ("onScreenText[0]", on_screen[0] if isinstance(on_screen, list) and on_screen else None),
+                    ("root.title", data.get("title")),
+                ]
 
-            if top_title_norms and isinstance(tprops_z1, dict):
-                _card_title_keys = ("title", "heading", "cardTitle", "subtitle", "headerTitle", "headline", "subTitle", "cardHeading")
-                for ck in _card_title_keys:
-                    cval = tprops_z1.get(ck)
-                    if isinstance(cval, str) and cval.strip():
-                        if re.sub(r"\s+", "", cval) in top_title_norms:
-                            self.error(
-                                f"{prefix}.templateProps.{ck}",
-                                f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
-                            )
-                for pkey, pval in tprops_z1.items():
-                    if isinstance(pval, dict):
-                        for ck in ("title", "heading", "cardTitle", "subtitle", "subTitle", "cardHeading"):
-                            cval = pval.get(ck)
-                            if isinstance(cval, str) and cval.strip() and re.sub(r"\s+", "", cval) in top_title_norms:
+            effective_top_title = ""
+            effective_source = ""
+            for src_key, raw_val in title_candidates:
+                if isinstance(raw_val, str) and raw_val.strip():
+                    effective_top_title = raw_val.strip()
+                    effective_source = src_key
+                    break
+
+            has_explicit_zone1 = isinstance(scene.get("zone1Title"), str) and bool(scene["zone1Title"].strip())
+            has_explicit_scene_title = isinstance(scene.get("title"), str) and bool(scene["title"].strip())
+
+            if not has_explicit_zone1:
+                if has_explicit_scene_title:
+                    self.error(
+                        f"{prefix}.title",
+                        "未显式设置 zone1Title，仅填写了 scene.title（渲染层主字段为 zone1Title），请改用不重复的 zone1Title（<=14汉字）",
+                    )
+                elif effective_source.startswith("templateProps."):
+                    self.error(
+                        f"{prefix}.zone1Title",
+                        "未显式设置 zone1Title，回退复用了卡片内部标题导致页面内完全重复，请显式填写不重复的 zone1Title（<=14汉字）",
+                    )
+                elif not effective_top_title:
+                    self.error(
+                        prefix,
+                        "缺少 Zone 1 顶部主标题来源（请提供 zone1Title（<=14汉字））",
+                    )
+
+            if effective_top_title:
+                cjk_cnt = len(re.findall(r"[\u4e00-\u9fff]", effective_top_title))
+                if cjk_cnt > 14:
+                    err_path = (
+                        f"$.{effective_source}"
+                        if effective_source.startswith(("root.", "videoConfig."))
+                        else f"{prefix}.{effective_source.removeprefix('scene.')}"
+                    )
+                    self.error(
+                        err_path,
+                        f"每幕顶部主标题必须控制在 14 个汉字以内（单行显示），当前 {cjk_cnt} 个汉字：'{effective_top_title}'",
+                    )
+
+                top_title_norm = re.sub(r"\s+", "", effective_top_title)
+                if isinstance(tprops_z1, dict):
+                    _card_title_keys = (
+                        "title",
+                        "heading",
+                        "cardTitle",
+                        "subtitle",
+                        "headerTitle",
+                        "headline",
+                        "subTitle",
+                        "cardHeading",
+                        "headerLabel",
+                        "calloutLabel",
+                    )
+                    for ck in _card_title_keys:
+                        if effective_source == f"templateProps.{ck}":
+                            continue
+                        cval = tprops_z1.get(ck)
+                        if isinstance(cval, str) and cval.strip():
+                            if re.sub(r"\s+", "", cval) == top_title_norm:
                                 self.error(
-                                    f"{prefix}.templateProps.{pkey}.{ck}",
+                                    f"{prefix}.templateProps.{ck}",
                                     f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
                                 )
-                    elif isinstance(pval, list):
-                        for item_idx, item in enumerate(pval):
-                            if isinstance(item, dict):
-                                for ck in ("title", "heading", "cardTitle", "subtitle", "subTitle", "cardHeading"):
-                                    cval = item.get(ck)
-                                    if isinstance(cval, str) and cval.strip() and re.sub(r"\s+", "", cval) in top_title_norms:
-                                        self.error(
-                                            f"{prefix}.templateProps.{pkey}[{item_idx}].{ck}",
-                                            f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
-                                        )
-
-            has_zone1_title = bool(
-                (isinstance(scene.get("zone1Title"), str) and scene["zone1Title"].strip())
-                or (
-                    isinstance(tprops_z1, dict)
-                    and any(
-                        isinstance(tprops_z1.get(k), str) and str(tprops_z1.get(k)).strip()
-                        for k in ("headline", "headerLabel", "headerTitle", "title", "calloutLabel")
-                    )
-                )
-                or (isinstance(on_screen, list) and any(isinstance(x, str) and x.strip() for x in on_screen))
-            )
-            if not has_zone1_title:
-                self.error(
-                    prefix,
-                    "缺少 Zone 1 顶部主标题来源（请提供 zone1Title、templateProps.headline/title 或非空 onScreenText[0]）",
-                )
+                    for pkey, pval in tprops_z1.items():
+                        if isinstance(pval, dict):
+                            for ck in _card_title_keys:
+                                cval = pval.get(ck)
+                                if isinstance(cval, str) and cval.strip() and re.sub(r"\s+", "", cval) == top_title_norm:
+                                    self.error(
+                                        f"{prefix}.templateProps.{pkey}.{ck}",
+                                        f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
+                                    )
+                        elif isinstance(pval, list):
+                            for item_idx, item in enumerate(pval):
+                                if isinstance(item, dict):
+                                    for ck in _card_title_keys:
+                                        cval = item.get(ck)
+                                        if isinstance(cval, str) and cval.strip() and re.sub(r"\s+", "", cval) == top_title_norm:
+                                            self.error(
+                                                f"{prefix}.templateProps.{pkey}[{item_idx}].{ck}",
+                                                f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
+                                            )
 
             subtitles = scene.get("subtitles")
             if not isinstance(subtitles, list) or len(subtitles) == 0:
