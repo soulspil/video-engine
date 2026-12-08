@@ -646,19 +646,18 @@ def find_long_unpunctuated_clauses(
     text: str,
     warn_syllables: int = 14,
     error_syllables: int = 18,
+    max_cjk_chars: int = 12,
 ) -> list[tuple[str, int, str]]:
-    """Detect long unpunctuated clauses that cause f5-tts-mlx mid-word prosody splits."""
+    """Detect long unpunctuated clauses (>12 consecutive CJK chars) that cause TTS prosody splits."""
     clean_text = strip_polyphone_marks(text)
     hits: list[tuple[str, int, str]] = []
     for raw_clause in _CLAUSE_SPLIT_RE.split(clean_text):
         clause = re.sub(r"\s+", " ", raw_clause).strip()
         if not clause:
             continue
-        syl = count_syllables(clause)
-        if syl >= error_syllables:
-            hits.append(("error", syl, clause))
-        elif syl >= warn_syllables:
-            hits.append(("warn", syl, clause))
+        cjk_count = len(CJK_RE.findall(clause))
+        if cjk_count > max_cjk_chars:
+            hits.append(("error", cjk_count, clause))
     return hits
 
 
@@ -727,14 +726,10 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
         if len(clean) > 14:
             long_lines.append((line_no, len(clean), line))
 
-        for level, syl, clause in find_long_unpunctuated_clauses(line):
+        for level, cjk_cnt, clause in find_long_unpunctuated_clauses(line):
             if level == "error":
                 errors.append(
-                    f"TTS 长意群防劈词拦截：第 {line_no} 行「{clause}」连续 {syl} 音节无标点停顿（>=18），易导致换气失稳，请在自然语义边界加逗号。"
-                )
-            else:
-                warnings.append(
-                    f"TTS 意群偏长提示：第 {line_no} 行「{clause}」连续 {syl} 音节无标点停顿（>=14），建议在自然从句边界加逗号（切勿拆成 3~5 字碎逗号）。"
+                    f"TTS 无标点长句拦截：第 {line_no} 行「{clause}」连续 {cjk_cnt} 个汉字无标点停顿（>12），请按自然呼吸气口补全逗号。"
                 )
 
         for m_split in INLINE_SPLIT_NUM_UNIT_RE.finditer(line):
@@ -768,8 +763,8 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
         errors.append(f"第 {line_no} 行超 14 字字幕上限（{length} 字）：`{line}`")
 
     if no_punct_chars > 240:
-        errors.append(
-            f"口播总字数（去标点）{no_punct_chars} 字 > 240 字硬上限（日常黄金区间 180~210 字，215~240 字仅作复杂机制弹性余量，总时长须 ≤ 60s 且严禁注水）！"
+        warnings.append(
+            f"口播总字数（去标点）{no_punct_chars} 字偏多（建议控制在 180~240 字，核心确保预估总时长 ≤ 60s 且无注水）。"
         )
     elif no_punct_chars < 145 and display_lines:
         warnings.append(
@@ -802,6 +797,17 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
     # Check opening rules & first sentence length (<= 18 chars recommended)
     joined_spoken = "\n".join(ln for _, ln in display_lines)
     joined_flat = "".join(ln.strip() for _, ln in display_lines)
+    seen_long_clauses = {
+        clause
+        for _, ln in display_lines
+        for _, _, clause in find_long_unpunctuated_clauses(ln)
+    }
+    if joined_flat:
+        for level, cjk_cnt, clause in find_long_unpunctuated_clauses(joined_flat):
+            if level == "error" and clause not in seen_long_clauses:
+                errors.append(
+                    f"TTS 跨行无标点长句拦截：「{clause}」连续 {cjk_cnt} 个汉字无标点停顿（>12），请按自然呼吸气口补全逗号。"
+                )
     first_sentence_chars = 0
     first_sentence_exempt = False
     if joined_flat:

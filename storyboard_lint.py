@@ -854,8 +854,52 @@ class Linter:
                                 f"触发词 '{kw}' 未出现在本幕 narration 中，会导致音频引擎无法命中",
                             )
 
-            # Zone 1 title presence check (Three-Zone Full-Screen Layout)
+            # Zone 1 title presence, <=14 CJK single-line constraint & card-title deduplication
             tprops_z1 = scene.get("templateProps") if isinstance(scene.get("templateProps"), dict) else scene.get("props")
+            top_title_norms: set[str] = set()
+            for title_field in ("title", "zone1Title"):
+                raw_top_title = scene.get(title_field)
+                if isinstance(raw_top_title, str) and raw_top_title.strip():
+                    cjk_cnt = len(re.findall(r"[\u4e00-\u9fff]", raw_top_title))
+                    if cjk_cnt > 14:
+                        self.error(
+                            f"{prefix}.{title_field}",
+                            f"每幕顶部主标题必须控制在 14 个汉字以内（单行显示），当前 {cjk_cnt} 个汉字：'{raw_top_title.strip()}'",
+                        )
+                    top_title_norms.add(re.sub(r"\s+", "", raw_top_title))
+            if not top_title_norms and isinstance(on_screen, list) and on_screen and isinstance(on_screen[0], str) and on_screen[0].strip():
+                top_title_norms.add(re.sub(r"\s+", "", on_screen[0]))
+
+            if top_title_norms and isinstance(tprops_z1, dict):
+                _card_title_keys = ("title", "heading", "cardTitle", "subtitle", "headerTitle", "headline", "subTitle", "cardHeading")
+                for ck in _card_title_keys:
+                    cval = tprops_z1.get(ck)
+                    if isinstance(cval, str) and cval.strip():
+                        if re.sub(r"\s+", "", cval) in top_title_norms:
+                            self.error(
+                                f"{prefix}.templateProps.{ck}",
+                                f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
+                            )
+                for pkey, pval in tprops_z1.items():
+                    if isinstance(pval, dict):
+                        for ck in ("title", "heading", "cardTitle", "subtitle", "subTitle", "cardHeading"):
+                            cval = pval.get(ck)
+                            if isinstance(cval, str) and cval.strip() and re.sub(r"\s+", "", cval) in top_title_norms:
+                                self.error(
+                                    f"{prefix}.templateProps.{pkey}.{ck}",
+                                    f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
+                                )
+                    elif isinstance(pval, list):
+                        for item_idx, item in enumerate(pval):
+                            if isinstance(item, dict):
+                                for ck in ("title", "heading", "cardTitle", "subtitle", "subTitle", "cardHeading"):
+                                    cval = item.get(ck)
+                                    if isinstance(cval, str) and cval.strip() and re.sub(r"\s+", "", cval) in top_title_norms:
+                                        self.error(
+                                            f"{prefix}.templateProps.{pkey}[{item_idx}].{ck}",
+                                            f"卡片内部小标题与本幕顶部主标题完全重复（'{cval.strip()}'），请删去重复标题或改为补充副标题",
+                                        )
+
             has_zone1_title = bool(
                 (isinstance(scene.get("zone1Title"), str) and scene["zone1Title"].strip())
                 or (

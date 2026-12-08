@@ -129,6 +129,38 @@ _PHRASE_SPLIT_NUM_UNIT_RE = re.compile(
 )
 _FRAC_SPACE_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
 _ZH_SPACE_CLEAN_RE = re.compile(r"(?<=[\u4e00-\u9fff\d%])\s+(?=[\u4e00-\u9fff])|(?<=[\u4e00-\u9fff])\s+(?=[\d%])")
+_TTS_NON_SSML_TAG_RE = re.compile(
+    r"</?(?!(?:break|speak|prosody|emphasis|say-as|phoneme|sub|mstts:[A-Za-z0-9_-]+)(?=[\s/>]))"
+    r"[A-Za-z][A-Za-z0-9:_-]*(?:\s+[^<>]*)?\s*/?>",
+    re.IGNORECASE,
+)
+_TTS_BRACKET_HL_RE = re.compile(r"\[([^\[\]]*)\]")
+_TTS_MD_BOLD_RE = re.compile(r"\*{2,}")
+_TTS_MD_UNDERLINE_RE = re.compile(r"__([^_\n]+)__")
+_TTS_MD_CODE_RE = re.compile(r"`([^`\n]+)`")
+_TTS_ZH_SPACE_RE = re.compile(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])")
+_TTS_ZH_PUNCT_SPACE_RE = re.compile(
+    r"(?<=[\u4e00-\u9fffA-Za-z0-9%])\s+(?=[，。！？；：、])|(?<=[，。！？；：、])\s+(?=[\u4e00-\u9fffA-Za-z0-9%])"
+)
+
+
+def sanitize_tts_text(text: str) -> str:
+    """Strip frontend highlight markup and Hanzi-only spaces/newlines before TTS while preserving SSML, polyphones, English spacing, and number+unit intact."""
+    if not text:
+        return ""
+    out = _BREATH_TAG_RE.sub("", text)
+    for _ in range(3):
+        nxt = _TTS_NON_SSML_TAG_RE.sub("", out)
+        nxt = _TTS_BRACKET_HL_RE.sub(r"\1", nxt)
+        if nxt == out:
+            break
+        out = nxt
+    out = _TTS_MD_BOLD_RE.sub("", out)
+    out = _TTS_MD_UNDERLINE_RE.sub(r"\1", out)
+    out = _TTS_MD_CODE_RE.sub(r"\1", out)
+    out = _TTS_ZH_SPACE_RE.sub("", out)
+    out = _TTS_ZH_PUNCT_SPACE_RE.sub("", out)
+    return re.sub(r"\s+", " ", out).strip()
 
 
 def protect_tts_phrases(text: str) -> str:
@@ -253,7 +285,7 @@ def _join_scene_tts_lines(tts_lines: list[str]) -> str:
                 else:
                     parts.append("，")
         parts.append(seg)
-    return protect_tts_phrases("".join(parts))
+    return protect_tts_phrases(sanitize_tts_text("".join(parts)))
 
 
 def _count_spoken_units(display_text: str) -> int:
@@ -314,9 +346,10 @@ async def _synthesize_edge_tts_async(
     mp3_path: Path,
 ) -> list[dict[str, Any]]:
     """Call Edge TTS once on complete scene text and capture WordBoundary events."""
+    clean_text = sanitize_tts_text(text)
     proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
     comm = edge_tts.Communicate(
-        text,
+        clean_text,
         voice=voice,
         rate=rate,
         boundary="WordBoundary",
@@ -344,7 +377,7 @@ async def _synthesize_edge_tts_async(
                 )
     if audio_bytes == 0:
         tmp_mp3.unlink(missing_ok=True)
-        raise RuntimeError(f"Edge TTS returned empty audio for text: {text!r}")
+        raise RuntimeError(f"Edge TTS returned empty audio for text: {clean_text!r}")
     tmp_mp3.replace(mp3_path)
     return boundaries
 
@@ -447,9 +480,7 @@ def _build_narration_char_maps(
     raw_text: str,
 ) -> tuple[str, str, list[tuple[int, int]]]:
     """Build clean display text, TTS text, and per-char mapping display_idx -> (tts_start, tts_end)."""
-    cleaned = protect_tts_phrases(
-        re.sub(r"\s{2,}", " ", _BREATH_TAG_RE.sub("", raw_text)).strip()
-    )
+    cleaned = protect_tts_phrases(sanitize_tts_text(raw_text))
     display_parts: list[str] = []
     tts_parts: list[str] = []
     char_spans: list[tuple[int, int]] = []
@@ -633,9 +664,10 @@ def _prepare_mlx_scene_cache(
     pending: list[dict[str, Any]] = []
 
     for idx, scene_id, tts_text in scene_specs:
-        if not tts_text.strip():
+        clean_tts = sanitize_tts_text(tts_text)
+        if not clean_tts:
             continue
-        hkey = _mlx_scene_cache_key(tts_text, ref_hash, mlx_speed, mlx_atempo)
+        hkey = _mlx_scene_cache_key(clean_tts, ref_hash, mlx_speed, mlx_atempo)
         mp3_cache = cache_path / f"{hkey}.mp3"
         json_cache = cache_path / f"{hkey}.json"
         if mp3_cache.is_file() and mp3_cache.stat().st_size > 0 and json_cache.is_file():
@@ -645,7 +677,7 @@ def _prepare_mlx_scene_cache(
                 {
                     "idx": idx,
                     "scene_id": scene_id,
-                    "text": tts_text,
+                    "text": clean_tts,
                     "hash_key": hkey,
                     "out_mp3": str(mp3_cache),
                     "out_json": str(json_cache),
@@ -746,10 +778,11 @@ def _synthesize_or_load_cached_scene_tts(
     preferred_hash_key: str | None = None,
 ) -> tuple[Path, int, list[dict[str, Any]], str, bool, str]:
     """Synthesize or retrieve MD5-cached whole-scene TTS audio, decoded to 44.1kHz WAV (pre-VAD)."""
-    if not scene_tts_text.strip():
+    clean_tts_text = sanitize_tts_text(scene_tts_text)
+    if not clean_tts_text:
         raise ValueError(f"Scene '{scene_id}' has empty TTS text.")
 
-    hash_key = preferred_hash_key or hashlib.md5(f"v21|{voice}|{rate}|{scene_tts_text}".encode("utf-8")).hexdigest()
+    hash_key = preferred_hash_key or hashlib.md5(f"v21|{voice}|{rate}|{clean_tts_text}".encode("utf-8")).hexdigest()
     mp3_cache = cache_path / f"{hash_key}.mp3"
     json_cache = cache_path / f"{hash_key}.json"
 
@@ -766,7 +799,7 @@ def _synthesize_or_load_cached_scene_tts(
             cached = False
 
     if preferred_hash_key and not cached:
-        hash_key = hashlib.md5(f"v21|{voice}|{rate}|{scene_tts_text}".encode("utf-8")).hexdigest()
+        hash_key = hashlib.md5(f"v21|{voice}|{rate}|{clean_tts_text}".encode("utf-8")).hexdigest()
         mp3_cache = cache_path / f"{hash_key}.mp3"
         json_cache = cache_path / f"{hash_key}.json"
         if mp3_cache.is_file() and mp3_cache.stat().st_size > 0 and json_cache.is_file():
@@ -784,8 +817,8 @@ def _synthesize_or_load_cached_scene_tts(
         print(f"[{tag}] scene={scene_id} key={hash_key}")
         scene_frames = _decode_audio_to_wav(mp3_cache, scene_wav)
     else:
-        print(f"[TTS SYNTH]     scene={scene_id} key={hash_key} text={scene_tts_text!r}")
-        boundaries = _run_edge_tts_with_retry(scene_tts_text, voice, rate, mp3_cache)
+        print(f"[TTS SYNTH]     scene={scene_id} key={hash_key} text={clean_tts_text!r}")
+        boundaries = _run_edge_tts_with_retry(clean_tts_text, voice, rate, mp3_cache)
         used_backend = "edge_tts"
         scene_frames = _decode_audio_to_wav(mp3_cache, scene_wav)
         scene_audio_ms_tmp = round(scene_frames * 1000.0 / SAMPLE_RATE, 3)
@@ -794,7 +827,7 @@ def _synthesize_or_load_cached_scene_tts(
             "tts_backend": "edge_tts",
             "voice": voice,
             "rate": rate,
-            "tts_text": scene_tts_text,
+            "tts_text": clean_tts_text,
             "duration_ms": scene_audio_ms_tmp,
             "word_boundaries": boundaries,
         }
