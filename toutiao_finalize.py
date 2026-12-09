@@ -67,6 +67,9 @@ def _launch_persistent_chrome(p, profile_dir: Path, headless: bool, viewport: di
 def _dismiss_overlays(page: Page) -> None:
     """Close common onboarding popups or modals if present."""
     selectors = [
+        ".ai-assistant-drawer .close-btn",
+        ".ai-assistant-drawer .byte-drawer-close-icon",
+        ".ai-assistant-drawer .byte-drawer-close",
         ".byte-modal-close-icon",
         ".byte-modal-close",
         '[class*="guide"] [class*="close"]',
@@ -134,16 +137,17 @@ def _ensure_checkbox_state(page: Page, label_text: str, desired: bool) -> str:
 
 def _close_stray_drawer(page: Page) -> None:
     """Ensure no cover drawer mask remains open."""
+    drawer_sel = ".byte-drawer-wrapper:not(.ai-assistant-drawer)"
     try:
-        if page.locator(".byte-drawer-wrapper").count() > 0:
-            close_btn = page.locator(".byte-drawer-close-icon, .byte-drawer-wrapper button:has-text('取消')").first
+        if page.locator(drawer_sel).count() > 0:
+            close_btn = page.locator(f"{drawer_sel} .byte-drawer-close-icon, {drawer_sel} button:has-text('取消')").first
             if close_btn.is_visible(timeout=500):
                 close_btn.click(timeout=2000)
                 page.wait_for_timeout(500)
     except Exception:
         pass
     try:
-        if page.locator(".byte-drawer-wrapper").count() > 0:
+        if page.locator(drawer_sel).count() > 0:
             page.keyboard.press("Escape")
             page.wait_for_timeout(500)
     except Exception:
@@ -153,11 +157,23 @@ def _close_stray_drawer(page: Page) -> None:
 def _wait_and_click_drawer_confirm(page: Page, timeout_iters: int = 20) -> bool:
     """Wait until the upload drawer's '确定' button is enabled and click it."""
     page.wait_for_timeout(1500)
-    confirm_btn = page.locator('.byte-drawer-wrapper button:has-text("确定"):not([disabled])').last
     for _ in range(timeout_iters):
         try:
-            if confirm_btn.is_visible(timeout=400) and confirm_btn.is_enabled(timeout=400):
-                confirm_btn.click(timeout=3000)
+            clicked = page.evaluate(
+                """() => {
+                    const btns = Array.from(document.querySelectorAll('.byte-drawer-wrapper:not(.ai-assistant-drawer) button'));
+                    const target = btns.filter(
+                        b => (b.innerText || '').trim() === '确定'
+                             && !b.disabled
+                             && !b.classList.contains('byte-btn-disabled')
+                             && b.offsetParent !== null
+                    ).pop();
+                    if (!target) return false;
+                    target.click();
+                    return true;
+                }"""
+            )
+            if clicked:
                 page.wait_for_timeout(1200)
                 return True
         except Exception:
@@ -168,18 +184,18 @@ def _wait_and_click_drawer_confirm(page: Page, timeout_iters: int = 20) -> bool:
 
 def _upload_single_cover_via_upload_tab(page: Page, img_path: Path) -> bool:
     """Switch to '上传图片' tab inside open drawer, upload one file, and click '确定'."""
-    upload_tab = page.locator('.byte-drawer-wrapper .byte-tabs-header-title:has-text("上传图片")').first
+    upload_tab = page.locator('.byte-drawer-wrapper:not(.ai-assistant-drawer) .byte-tabs-header-title:has-text("上传图片")').first
     if upload_tab.is_visible(timeout=1500):
         upload_tab.click(timeout=3000)
-        page.wait_for_timeout(800)
+        page.wait_for_timeout(1500)
 
     uploaded = False
-    file_input = page.locator('.byte-drawer-wrapper input[type="file"], input[type="file"]').last
+    file_input = page.locator('.byte-drawer-wrapper:not(.ai-assistant-drawer) input[type="file"], input[type="file"]').last
     if file_input.count() > 0:
         file_input.set_input_files(str(img_path))
         uploaded = True
     else:
-        for sel in ['.byte-drawer-wrapper :text("点击上传")', '.byte-drawer-wrapper button:has-text("上传图片")']:
+        for sel in ['.byte-drawer-wrapper:not(.ai-assistant-drawer) :text("点击上传")', '.byte-drawer-wrapper:not(.ai-assistant-drawer) button:has-text("上传图片")']:
             loc = page.locator(sel).first
             try:
                 if loc.is_visible(timeout=1000):
@@ -220,26 +236,26 @@ def _set_triple_covers(page: Page, cover_paths: list[Path]) -> int:
     slot_loc.scroll_into_view_if_needed(timeout=3000)
     slot_loc.click(timeout=5000)
     try:
-        page.locator('.byte-drawer-wrapper .resource-item-txt, .byte-drawer-wrapper .byte-tabs-header-title').first.wait_for(
+        page.locator('.byte-drawer-wrapper:not(.ai-assistant-drawer) .resource-item-txt, .byte-drawer-wrapper:not(.ai-assistant-drawer) .byte-tabs-header-title').first.wait_for(
             state="visible", timeout=3500
         )
     except Exception:
         pass
-    page.wait_for_timeout(800)
+    page.wait_for_timeout(1500)
 
     # Prefer picking directly from "正文图片" tab (all body images are already on Toutiao CDN and multi-selectable!)
-    body_items = page.locator('.byte-drawer-wrapper .resource-item-txt')
+    body_items = page.locator('.byte-drawer-wrapper:not(.ai-assistant-drawer) .resource-item-txt')
     body_count = body_items.count()
     if body_count >= target_count:
         for i in range(target_count):
             body_items.nth(i).click(timeout=3000)
             page.wait_for_timeout(300)
-        confirm_btn = page.locator('.byte-drawer-wrapper button:has-text("确定"):not([disabled])').last
-        confirm_btn.wait_for(state="visible", timeout=5000)
-        confirm_btn.click(timeout=5000)
-        page.wait_for_timeout(1500)
+        if _wait_and_click_drawer_confirm(page, timeout_iters=8):
+            page.wait_for_timeout(1500)
+            _close_stray_drawer(page)
+            return target_count
         _close_stray_drawer(page)
-        return target_count
+        return existing_covers
 
     # Fallback: upload local files slot-by-slot via "上传图片" tab
     filled = existing_covers
@@ -401,11 +417,12 @@ def _insert_editor_image(page: Page, img_path: Path) -> bool:
     before_count = page.locator("div.ProseMirror img").count()
     img_btn = page.locator(".syl-toolbar-tool.image.static button").first
     img_btn.click(timeout=5000)
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(1500)
 
-    fi = page.locator('.byte-drawer-wrapper input[type="file"]').first
+    fi = page.locator('.byte-drawer-wrapper:not(.ai-assistant-drawer) input[type="file"]').first
+    fi.wait_for(state="attached", timeout=5000)
     fi.set_input_files(str(img_path))
-    ok = _wait_and_click_drawer_confirm(page, timeout_iters=25)
+    ok = _wait_and_click_drawer_confirm(page, timeout_iters=60)
     _close_stray_drawer(page)
     if not ok:
         return False
@@ -501,8 +518,9 @@ def _finalize_open_editor_page(
     if api_records is None:
         api_records = _attach_publish_api_tracker(page)
 
+    _dismiss_overlays(page)
     filled_covers = _set_triple_covers(page, cover_paths)
-    page.wait_for_timeout(800)
+    page.wait_for_timeout(1500)
 
     # 1. 不勾选「头条首发」
     first_publish_state = _ensure_checkbox_state(page, "头条首发", desired=False)
@@ -567,34 +585,70 @@ def _finalize_open_editor_page(
     preview_btn.click(timeout=10000)
     page.wait_for_timeout(3000)
 
+    # Handle pre-preview confirmation modal (e.g. "该文章选择了不投放广告，将不会产生广告收益")
+    try:
+        pre_clicked = page.evaluate(
+            """() => {
+                const b = Array.from(document.querySelectorAll('button')).filter(
+                    e => ['确定', '确认'].includes((e.innerText || '').trim())
+                         && !e.disabled
+                         && e.offsetParent !== null
+                         && !e.closest('.ai-assistant-drawer')
+                ).pop();
+                if (b) { b.click(); return true; }
+                return false;
+            }"""
+        )
+        if pre_clicked:
+            page.wait_for_timeout(4000)
+    except Exception:
+        pass
+
     pre_submit_count = len(api_records)
     confirm_clicked = False
-    confirm_pub = page.locator('button:has-text("确认发布")').last
-    if confirm_pub.count() > 0 and confirm_pub.is_visible(timeout=4000):
-        # Wait up to 6s in case draft save is still in flight and button is temporarily disabled
-        for _ in range(12):
-            cls = confirm_pub.get_attribute("class") or ""
-            disabled_attr = confirm_pub.get_attribute("disabled")
-            if "disabled" not in cls and disabled_attr is None:
+    for _ in range(16):
+        try:
+            clicked_pub = page.evaluate(
+                """() => {
+                    const b = Array.from(document.querySelectorAll('button')).filter(
+                        e => (e.innerText || '').trim().includes('确认发布')
+                             && !e.disabled
+                             && !e.classList.contains('byte-btn-disabled')
+                             && e.offsetParent !== null
+                    ).pop();
+                    if (b) { b.click(); return true; }
+                    return false;
+                }"""
+            )
+            if clicked_pub:
+                confirm_clicked = True
                 break
-            page.wait_for_timeout(500)
-        cls = confirm_pub.get_attribute("class") or ""
-        disabled_attr = confirm_pub.get_attribute("disabled")
-        if "disabled" not in cls and disabled_attr is None:
-            confirm_pub.click(timeout=10000)
-            confirm_clicked = True
-    else:
-        modal_pub = page.locator('.byte-modal-wrapper button:has-text("发布"), .byte-drawer-wrapper button:has-text("发布")').last
+        except Exception:
+            pass
+        page.wait_for_timeout(500)
+    if not confirm_clicked:
+        modal_pub = page.locator('.byte-modal-wrapper button:has-text("发布"), .byte-drawer-wrapper:not(.ai-assistant-drawer) button:has-text("发布")').last
         if modal_pub.count() > 0 and modal_pub.is_visible(timeout=2000):
             modal_pub.click(timeout=10000)
             confirm_clicked = True
     page.wait_for_timeout(2000)
 
-    # Handle optional secondary confirmation modal
+    # Handle optional secondary confirmation modal (e.g. "不投放广告" second prompt)
     try:
-        sec_confirm = page.locator('.byte-modal-wrapper button:has-text("确定"), .byte-modal-wrapper button:has-text("确认")').last
-        if sec_confirm.is_visible(timeout=2000):
-            sec_confirm.click(timeout=5000)
+        sec_clicked = page.evaluate(
+            """() => {
+                const b = Array.from(document.querySelectorAll('button')).filter(
+                    e => ['确定', '确认'].includes((e.innerText || '').trim())
+                         && !e.disabled
+                         && e.offsetParent !== null
+                         && !e.closest('.ai-assistant-drawer')
+                ).pop();
+                if (b) { b.click(); return true; }
+                return false;
+            }"""
+        )
+        if sec_clicked:
+            page.wait_for_timeout(2000)
     except Exception:
         pass
 
