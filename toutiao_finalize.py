@@ -135,6 +135,28 @@ def _ensure_checkbox_state(page: Page, label_text: str, desired: bool) -> str:
     return f"already_{desired}"
 
 
+def _ensure_radio_selected(page: Page, label_text: str) -> str:
+    """Ensure radio option matching label_text is selected if present and enabled."""
+    loc = page.locator(f"label.byte-radio:has-text('{label_text}')").first
+    try:
+        if loc.count() == 0:
+            return "not_found"
+        loc.scroll_into_view_if_needed(timeout=3000)
+        cls = loc.get_attribute("class") or ""
+        if "disabled" in cls:
+            return "disabled"
+        checked = loc.evaluate(
+            "el => el.classList.contains('byte-radio-checked') || !!el.querySelector('input:checked')"
+        )
+        if checked:
+            return "already_selected"
+        loc.click(timeout=5000)
+        page.wait_for_timeout(400)
+        return "selected"
+    except Exception:
+        return "error"
+
+
 def _close_stray_drawer(page: Page) -> None:
     """Ensure no cover drawer mask remains open."""
     drawer_sel = ".byte-drawer-wrapper:not(.ai-assistant-drawer)"
@@ -522,6 +544,8 @@ def _finalize_open_editor_page(
     filled_covers = _set_triple_covers(page, cover_paths)
     page.wait_for_timeout(1500)
 
+    # 0. 确保选择「投放广告赚收益」（Wechatsync 创建的草稿默认 article_ad_type=2 即不投放广告）
+    ad_state = _ensure_radio_selected(page, "投放广告赚收益")
     # 1. 不勾选「头条首发」
     first_publish_state = _ensure_checkbox_state(page, "头条首发", desired=False)
     # 2. 作品声明勾选「引用AI」
