@@ -17,7 +17,11 @@ DOUYIN_TAGS_RE = re.compile(
     re.MULTILINE,
 )
 SECTION3_RE = re.compile(r"^## 三、发布简介[^\n]*\n", re.MULTILINE)
+# Compact handoff: "## 简介" or "## 视频简介"
+COMPACT_INTRO_RE = re.compile(r"^##\s+(?:视频)?简介\b[^\n]*\n", re.MULTILINE)
+TAGS_SECTION_RE = re.compile(r"^##\s+标签\b[^\n]*\n", re.MULTILINE)
 STOP_IN_INTRO_RE = re.compile(r"\*\*参考(依据|来源)\*\*|\*\*评论区")
+HASHTAG_RE = re.compile(r"#([^\s#`]+)")
 
 
 @dataclass
@@ -68,35 +72,71 @@ def _strip_md_inline(s: str) -> str:
     return s.strip()
 
 
-def _extract_description(text: str) -> str:
-    m = SECTION3_RE.search(text)
-    if not m:
-        return ""
-    rest = text[m.end() :]
+def _section_body(text: str, match: re.Match[str]) -> str:
+    rest = text[match.end() :]
     next_sec = re.search(r"\n## ", rest)
     if next_sec:
         rest = rest[: next_sec.start()]
+    return rest
 
-    lines_out: list[str] = []
+
+def _extract_description(text: str) -> str:
+    """Legacy checklist (blockquote under 三、发布简介) or compact ## 简介|视频简介."""
+    m = SECTION3_RE.search(text)
+    if m:
+        rest = _section_body(text, m)
+        lines_out: list[str] = []
+        for line in rest.splitlines():
+            if STOP_IN_INTRO_RE.search(line):
+                break
+            stripped = line.lstrip()
+            if not stripped.startswith(">"):
+                continue
+            content = _strip_md_inline(stripped[1:].lstrip())
+            if content:
+                lines_out.append(content)
+        return "\n".join(lines_out).strip()
+
+    m = COMPACT_INTRO_RE.search(text)
+    if not m:
+        return ""
+    rest = _section_body(text, m)
+    lines_out = []
     for line in rest.splitlines():
-        if STOP_IN_INTRO_RE.search(line):
-            break
-        stripped = line.lstrip()
-        if not stripped.startswith(">"):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("<!--"):
             continue
-        content = _strip_md_inline(stripped[1:].lstrip())
-        lines_out.append(content)
+        if STOP_IN_INTRO_RE.search(stripped):
+            break
+        content = _strip_md_inline(stripped)
+        if content:
+            lines_out.append(content)
     return "\n".join(lines_out).strip()
 
 
-def _extract_tags(text: str, count: int) -> list[str]:
-    m = DOUYIN_TAGS_RE.search(text)
+def _tags_from_tokens(raw: str) -> list[str]:
     tags: list[str] = []
+    seen: set[str] = set()
+    for m in HASHTAG_RE.finditer(raw):
+        tag = "#" + m.group(1).strip()
+        if tag == "#" or tag in seen:
+            continue
+        seen.add(tag)
+        tags.append(tag)
+    return tags
+
+
+def _extract_tags(text: str, count: int) -> list[str]:
+    tags: list[str] = []
+    m = DOUYIN_TAGS_RE.search(text)
     if m:
-        for tok in m.group(1).split():
-            tok = tok.strip()
-            if tok.startswith("#"):
-                tags.append(tok)
+        tags = _tags_from_tokens(m.group(1))
+
+    if not tags:
+        m = TAGS_SECTION_RE.search(text)
+        if m:
+            tags = _tags_from_tokens(_section_body(text, m))
+
     if not tags:
         tags = ["#数码科普", "#实用技巧", "#科技观察哨"]
     return tags[:count]

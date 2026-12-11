@@ -377,6 +377,65 @@ class VideoCopyTests(unittest.TestCase):
         self.assertTrue(any(t.startswith("#") for t in payload.tags))
         self.assertTrue(payload.caption.rstrip().endswith(payload.tags[-1]))
 
+    def test_compact_jianjie_heading_caption(self):
+        """Handoff may use ## 简介 / ## 标签 instead of legacy checklist."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            md = tmp / "video-1900.md"
+            md.write_text(
+                """# AI全自动发稿躺赚？发几篇就零流量，这2道查重墙早盯上你了
+
+## 简介
+用AI全自动批量写稿发帖，为什么刚发几篇就直接零流量？本期拆解双层标识新规。
+
+## 标签
+#AI实用派 #AI写作 #自媒体防限流 #AI标识新规 #内容创作
+
+## 参考来源
+- example
+""",
+                encoding="utf-8",
+            )
+            video = tmp / "video-1900.mp4"
+            video.write_bytes(b"\x00\x00")
+            payload = parse_video(md, video, VideoConfig(), duration=50.0)
+            self.assertTrue(payload.title.startswith("AI全自动发稿躺赚"))
+            self.assertIn("双层标识新规", payload.caption)
+            self.assertNotIn("参考来源", payload.caption)
+            self.assertEqual(
+                payload.tags,
+                ["#AI实用派", "#AI写作", "#自媒体防限流"],
+            )
+            self.assertTrue(payload.caption.rstrip().endswith(payload.tags[-1]))
+
+    def test_compact_shipinjianjie_heading_caption(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            md = tmp / "video-1900.md"
+            md.write_text(
+                """# 别再对AI客气了
+
+## 视频简介
+跟AI说话越客气，它干活反而越敷衍？
+
+## 标签
+
+`#AI技巧` `#提示词工程` `#效率工具`
+
+## 参考来源
+- paper
+""",
+                encoding="utf-8",
+            )
+            video = tmp / "video-1900.mp4"
+            video.write_bytes(b"\x00\x00")
+            payload = parse_video(md, video, VideoConfig(), duration=50.0)
+            self.assertIn("越客气", payload.caption)
+            self.assertEqual(
+                payload.tags,
+                ["#AI技巧", "#提示词工程", "#效率工具"],
+            )
+
     def test_duration_limit(self):
         md = FIX / "video/2026-11-19/video-0945.md"
         video = FIX / "video/2026-11-19/video-0945.mp4"
