@@ -74,7 +74,7 @@ def parse_video_md(md_path: Path) -> dict:
     """Extract Bilibili title, description, and tags from video-{HHMM}.md.
 
     Supports legacy publish checklist (主标题 / B站 / 三、引用块) and the
-    compact handoff format (# title / ## 视频简介 / ## 标签).
+    compact handoff format (# title / ## 简介|视频简介 / ## 标签).
     """
     content = md_path.read_text(encoding="utf-8")
     lines = content.splitlines()
@@ -155,7 +155,8 @@ def parse_video_md(md_path: Path) -> dict:
             in_desc_section = True
             compact_desc = False
             continue
-        if re.match(r"^##\s+视频简介\b", line):
+        # Compact handoff uses either "## 简介" or "## 视频简介".
+        if re.match(r"^##\s+(?:视频)?简介\b", line):
             in_desc_section = True
             compact_desc = True
             continue

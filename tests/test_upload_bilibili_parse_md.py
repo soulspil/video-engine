@@ -34,6 +34,35 @@ def test_parse_compact_handoff_md(tmp_path: Path) -> None:
     assert meta["tags"] == ["AI技巧", "提示词工程", "效率工具", "大模型", "职场AI"]
 
 
+def test_parse_compact_jianjie_heading_md(tmp_path: Path) -> None:
+    """Handoff may use '## 简介' instead of '## 视频简介'."""
+    md = tmp_path / "video-1900.md"
+    md.write_text(
+        """# AI全自动发稿躺赚？发几篇就零流量，这2道查重墙早盯上你了
+
+## 简介
+用AI全自动批量写稿发帖，为什么刚发几篇就直接零流量？本期拆解双层标识新规。
+
+## 标签
+#AI实用派 #AI写作 #自媒体防限流 #AI标识新规 #内容创作
+
+## 参考来源
+- example
+""",
+        encoding="utf-8",
+    )
+    meta = parse_video_md(md)
+    assert meta["title"].startswith("AI全自动发稿躺赚")
+    assert "双层标识新规" in meta["description"]
+    assert meta["tags"] == [
+        "AI实用派",
+        "AI写作",
+        "自媒体防限流",
+        "AI标识新规",
+        "内容创作",
+    ]
+
+
 def test_parse_legacy_checklist_md(tmp_path: Path) -> None:
     md = tmp_path / "video-0945.md"
     md.write_text(
