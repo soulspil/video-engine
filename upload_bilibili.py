@@ -56,8 +56,26 @@ def _strip_md_links(text: str) -> str:
     return re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r"\1 (\2)", text)
 
 
+def _is_ref_or_comment_line(cleaned: str) -> bool:
+    return cleaned.startswith(
+        ("参考依据", "参考来源", "参考资料", "评论区互动", "评论区置顶互动")
+    )
+
+
+def _parse_tags_from_backticks(raw: str, *, seen: set[str], tags: list[str]) -> None:
+    for part in re.split(r"[,，\s]+", raw):
+        tag = part.strip().lstrip("#`")
+        if tag and tag not in seen:
+            seen.add(tag)
+            tags.append(tag)
+
+
 def parse_video_md(md_path: Path) -> dict:
-    """Extract Bilibili title, description, and tags from video-{HHMM}.md."""
+    """Extract Bilibili title, description, and tags from video-{HHMM}.md.
+
+    Supports legacy publish checklist (主标题 / B站 / 三、引用块) and the
+    compact handoff format (# title / ## 视频简介 / ## 标签).
+    """
     content = md_path.read_text(encoding="utf-8")
     lines = content.splitlines()
 
@@ -69,19 +87,45 @@ def parse_video_md(md_path: Path) -> dict:
                 title = re.sub(r"^\*\*|\*\*$", "", candidate).strip()
                 break
     if not title:
+        for line in lines:
+            m = re.match(r"^#\s+(.+)$", line.strip())
+            if m:
+                title = m.group(1).strip()
+                break
+    if not title:
         title = md_path.stem
 
     tags: list[str] = []
     seen: set[str] = set()
-    in_tags_section = False
+    in_legacy_tags = False
+    in_compact_tags = False
     found_bili_line = False
     for line in lines:
         if re.match(r"^##\s+二、", line):
-            in_tags_section = True
+            in_legacy_tags = True
+            in_compact_tags = False
             continue
-        if in_tags_section and re.match(r"^##\s+", line):
+        if re.match(r"^##\s+标签\b", line):
+            in_compact_tags = True
+            in_legacy_tags = False
+            continue
+        if (in_legacy_tags or in_compact_tags) and re.match(r"^##\s+", line):
             break
-        if not in_tags_section:
+
+        if in_compact_tags:
+            for m in re.finditer(r"`([^`]+)`", line):
+                _parse_tags_from_backticks(m.group(1), seen=seen, tags=tags)
+            if not tags:
+                for m in re.finditer(r"#([^\s#`]+)", line):
+                    tag = m.group(1).strip()
+                    if tag and tag not in seen:
+                        seen.add(tag)
+                        tags.append(tag)
+            if tags:
+                break
+            continue
+
+        if not in_legacy_tags:
             continue
 
         if "B站" in line or "哔哩" in line:
@@ -89,40 +133,54 @@ def parse_video_md(md_path: Path) -> dict:
             m = re.search(r"`([^`]+)`", line)
             if not m:
                 continue
-            raw = m.group(1)
-        elif found_bili_line:
+            _parse_tags_from_backticks(m.group(1), seen=seen, tags=tags)
+            if tags:
+                break
+            continue
+
+        if found_bili_line:
             m = re.search(r"`([^`]+)`", line)
             found_bili_line = False
             if not m:
                 continue
-            raw = m.group(1)
-        else:
-            continue
-
-        for part in re.split(r"[,，]+", raw):
-            tag = part.strip().lstrip("#")
-            if tag and tag not in seen:
-                seen.add(tag)
-                tags.append(tag)
-        if tags:
-            break
+            _parse_tags_from_backticks(m.group(1), seen=seen, tags=tags)
+            if tags:
+                break
 
     desc_lines: list[str] = []
     in_desc_section = False
+    compact_desc = False
     for line in lines:
         if re.match(r"^##\s+三、", line):
             in_desc_section = True
+            compact_desc = False
+            continue
+        if re.match(r"^##\s+视频简介\b", line):
+            in_desc_section = True
+            compact_desc = True
             continue
         if in_desc_section and re.match(r"^##\s+", line):
             break
-        if in_desc_section and line.lstrip().startswith(">"):
-            cleaned = re.sub(r"^>\s?", "", line.lstrip())
+        if not in_desc_section:
+            continue
+
+        raw = line.lstrip()
+        if compact_desc:
+            if not raw or raw.startswith("<!--"):
+                continue
+            cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", raw).strip()
+            cleaned = _strip_md_links(cleaned)
+            if _is_ref_or_comment_line(cleaned):
+                break
+            if cleaned:
+                desc_lines.append(cleaned)
+            continue
+
+        if raw.startswith(">"):
+            cleaned = re.sub(r"^>\s?", "", raw)
             cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned).strip()
             cleaned = _strip_md_links(cleaned)
-            # 简介只要正文；参考依据/来源与评论区互动段落一律不进 B 站简介
-            if cleaned.startswith(
-                ("参考依据", "参考来源", "参考资料", "评论区互动", "评论区置顶互动")
-            ):
+            if _is_ref_or_comment_line(cleaned):
                 break
             if cleaned:
                 desc_lines.append(cleaned)
