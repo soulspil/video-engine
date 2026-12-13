@@ -152,7 +152,13 @@ def detect_article_format(path: Path, sample: str | None = None) -> str:
     return "md"
 
 
-def parse_article_document(path: Path, max_images: int = 4) -> ArticleDocument:
+# X Articles allow up to 25 inline images; tweet posts are capped at 4.
+ARTICLE_MAX_IMAGES = 25
+
+
+def parse_article_document(
+    path: Path, max_images: int = ARTICLE_MAX_IMAGES
+) -> ArticleDocument:
     """Parse markdown or HTML article into ArticleDocument."""
     path = path.expanduser().resolve()
     if detect_article_format(path) == "html":
@@ -443,7 +449,9 @@ class _ArticleHTMLParser(HTMLParser):
         self.raw_blocks.append(block)
 
 
-def parse_html_document(html_path: Path, max_images: int = 4) -> ArticleDocument:
+def parse_html_document(
+    html_path: Path, max_images: int = ARTICLE_MAX_IMAGES
+) -> ArticleDocument:
     raw = html_path.read_text(encoding="utf-8")
     tmp = tempfile.TemporaryDirectory(prefix="x-article-assets-")
     assets_dir = Path(tmp.name)
@@ -494,7 +502,9 @@ def parse_html_document(html_path: Path, max_images: int = 4) -> ArticleDocument
     )
 
 
-def parse_markdown_document(md_path: Path, max_images: int = 4) -> ArticleDocument:
+def parse_markdown_document(
+    md_path: Path, max_images: int = ARTICLE_MAX_IMAGES
+) -> ArticleDocument:
     raw = strip_html_comments(md_path.read_text(encoding="utf-8"))
     lines = raw.splitlines()
 

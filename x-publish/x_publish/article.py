@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .content_state import ARTICLE_MAX_IMAGES
+
 IMAGE_MD_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -13,7 +15,7 @@ HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 class ArticlePayload:
     title: str
     text: str
-    image_paths: list[Path]  # cover first, max 4
+    image_paths: list[Path]  # cover first, max ARTICLE_MAX_IMAGES
     char_count: int
 
 
@@ -27,7 +29,9 @@ def _resolve_image(md_path: Path, ref: str) -> Path | None:
     return None
 
 
-def parse_article(md_path: Path, max_images: int = 4) -> ArticlePayload:
+def parse_article(
+    md_path: Path, max_images: int = ARTICLE_MAX_IMAGES
+) -> ArticlePayload:
     raw = HTML_COMMENT_RE.sub("", md_path.read_text(encoding="utf-8"))
     lines = raw.splitlines()
     title = ""

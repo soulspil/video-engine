@@ -75,7 +75,7 @@ class SlotTests(unittest.TestCase):
 
 
 class ArticleTests(unittest.TestCase):
-    def test_cover_first_max_four(self):
+    def test_cover_first_keeps_all_fixture_images(self):
         md = FIX / "article/2026-11-19/article-1030.md"
         art = parse_article(md)
         self.assertEqual(art.image_paths[0].name, "cover.jpg")
@@ -224,6 +224,39 @@ class ContentStateTests(unittest.TestCase):
             bold = [b for b in cs["blocks"] if b.get("inline_style_ranges")]
             self.assertTrue(bold)
             self.assertTrue(resolve_article_source(root).samefile(html))
+
+    def test_html_keeps_up_to_article_max_images(self):
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+            b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+            b"\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05"
+            b"\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            figures = []
+            for i in range(1, 9):
+                name = f"img_{i}.png"
+                (root / name).write_bytes(png)
+                figures.append(
+                    f'<h2>第{i}节</h2>'
+                    f'<p><img src="{name}" alt="图{i}" /></p>'
+                    f"<p>▲ 图注{i}</p>"
+                )
+            html = root / "eight.html"
+            html.write_text(
+                "<!DOCTYPE html><html><body>"
+                '<article id="article-content">'
+                "<h1>八张图</h1>"
+                + "".join(figures)
+                + "</article></body></html>",
+                encoding="utf-8",
+            )
+            doc = parse_article_document(html)
+            self.assertEqual(len(doc.image_paths), 8)
+            self.assertEqual(len(doc.body_images), 8)
+            cs = build_content_state(doc, placeholder=True)
+            self.assertEqual(len(cs["entities"]), 8)
 
     def test_resolve_prefers_md_over_html(self):
         with tempfile.TemporaryDirectory() as td:
