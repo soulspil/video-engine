@@ -71,11 +71,44 @@ def _compact_cjk_spacing(text: str) -> str:
     return compact
 
 
-def _fit_title_strict(text: str, limit: int = 30) -> str:
-    """Fit title within Douyin's limit without silent mid-sentence truncation."""
+def _generate_douyin_short_title(text: str, limit: int = 30) -> str:
+    """Compress a >30-char H1 title into a natural <=30-char Douyin title at publish time."""
     compact = _compact_cjk_spacing(text)
     if len(compact) <= limit:
         return compact
+    stripped = _compact_cjk_spacing(re.sub(r"（[^）]*）|\([^)]*\)", "", compact))
+    if 8 <= len(stripped) <= limit:
+        return stripped
+    base = stripped if len(stripped) >= 8 else compact
+    clauses = [
+        c.strip()
+        for c in re.findall(r"[^？?！!：:｜|，,。；;]+[？?！!：:｜|，,。；;]?", base)
+        if c.strip()
+    ]
+    if len(clauses) >= 2:
+        candidates: list[str] = []
+        for idxs in (
+            list(range(1, len(clauses))),
+            [0, len(clauses) - 1],
+            list(range(len(clauses) - 1)),
+            [len(clauses) - 1],
+            [0],
+        ):
+            joined = "".join(clauses[i] for i in idxs).rstrip("，,、：:;； ")
+            if 8 <= len(joined) <= limit:
+                candidates.append(joined)
+        if candidates:
+            return max(candidates, key=len)
+    return _trim_to_limit(base, limit)
+
+
+def _fit_title_strict(text: str, limit: int = 30, *, auto_shorten: bool = False) -> str:
+    """Fit title within Douyin's limit; auto-compress H1 when auto_shorten=True."""
+    compact = _compact_cjk_spacing(text)
+    if len(compact) <= limit:
+        return compact
+    if auto_shorten:
+        return _generate_douyin_short_title(compact, limit)
     raise ValueError(
         f"TITLE_TOO_LONG: Douyin title exceeds {limit} chars ({len(compact)} chars): {compact!r}. "
         f"Do not truncate mid-sentence; shorten the H1 title or pass --title <= {limit} chars."
@@ -225,7 +258,11 @@ def parse_article_for_douyin(
 
     _flush_html()
 
-    final_title = _fit_title_strict(title_override or raw_title, 30)
+    final_title = _fit_title_strict(
+        title_override or raw_title,
+        30,
+        auto_shorten=not bool(title_override),
+    )
     raw_summary = summary_override or re.split(r"[。！？!?]", first_plain_para)[0] or final_title
     final_summary = _trim_to_limit(raw_summary, 30)
 

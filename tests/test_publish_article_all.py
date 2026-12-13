@@ -179,5 +179,37 @@ class TestRunPlatformReceiptCleanup(unittest.TestCase):
             self.assertTrue((root / "baijiahao-article-1115.json").is_file())
 
 
+class TestDouyinShortTitleIsolation(unittest.TestCase):
+    def test_douyin_auto_shortens_long_h1_at_publish_time(self):
+        import publish_douyin_article as pda
+
+        long_h1 = "用AI一键生成汇报PPT，临上台想改1个数字却全页锁死？这3个坑别踩"
+        short = pda._fit_title_strict(long_h1, 30, auto_shorten=True)
+        self.assertLessEqual(len(short), 30)
+        self.assertGreaterEqual(len(short), 10)
+        with self.assertRaises(ValueError):
+            pda._fit_title_strict(long_h1, 30, auto_shorten=False)
+
+    def test_script_lint_rejects_douyin_short_title_in_article(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            md_path = root / "draft-1115.md"
+            md_path.write_text(
+                "# 用AI一键生成汇报PPT，临上台想改1个数字却全页锁死？这3个坑别踩\n\n"
+                "> 抖音短标题：AI做的PPT全页锁死改不了字？这3个坑上台前必查\n\n"
+                "正文测试段落。\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(ENGINE / "script_lint.py"), "--mode", "article", str(md_path)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("douyin_title_in_article", proc.stdout + proc.stderr)
+            self.assertNotIn("title_too_long", proc.stdout + proc.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

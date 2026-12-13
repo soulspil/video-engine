@@ -1122,6 +1122,11 @@ def lint_article(path: Path, lexicon_dir: Path) -> dict:
                 f"[L{lineno}] (leaked_img_spec): 正文残留未替换的配图占位注释 `<!-- IMG_SPEC ... -->`，请先完成 Phase 2B 配图替换。"
             )
 
+        if re.search(r"抖音短标题\s*[：:=]", s):
+            errors.append(
+                f"[L{lineno}] (douyin_title_in_article): 正文及注释中严禁写入「抖音短标题」，否则会带入其他平台；请在抖音发布时由脚本自动生成或通过 --douyin-title 传入"
+            )
+
         if not in_code_fence and (ARTICLE_TABLE_SEP_RE.match(s) or ARTICLE_HTML_TABLE_RE.search(s)):
             has_md_table = has_md_table or bool(ARTICLE_TABLE_SEP_RE.match(s))
             has_html_table = has_html_table or bool(ARTICLE_HTML_TABLE_RE.search(s))
@@ -1278,9 +1283,13 @@ def lint_article(path: Path, lexicon_dir: Path) -> dict:
         h1_compact = re.sub(r"\s+", " ", h1_title).strip()
         h1_compact = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[A-Za-z0-9])", "", h1_compact)
         h1_compact = re.sub(r"(?<=[A-Za-z0-9])\s+(?=[\u4e00-\u9fff])", "", h1_compact)
-        if len(h1_compact) > 30:
+        if len(h1_compact) > 64:
             errors.append(
-                f"[GLOBAL] (title_too_long): 主标题压缩空格后为 {len(h1_compact)} 字（抖音长文硬上限 30 字，禁止超长导致截断发布）：'{h1_compact}'"
+                f"[GLOBAL] (title_too_long): 主标题压缩空格后为 {len(h1_compact)} 字（严禁超过 64 字）：'{h1_compact}'"
+            )
+        elif len(h1_compact) > 40:
+            warnings.append(
+                f"[GLOBAL] (title_length): 主标题压缩空格后为 {len(h1_compact)} 字（建议 ≤ 40 字，抖音发布时将自动生成 ≤ 30 字短标题）：'{h1_compact}'"
             )
     if high_threshold_hits:
         visible_joined = "\n".join(visible_body_lines)
