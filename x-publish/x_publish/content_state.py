@@ -28,6 +28,14 @@ HASHTAG_RE = re.compile(r"(?<!\w)#([^\s#]+)")
 def strip_html_comments(text: str) -> str:
     return HTML_COMMENT_RE.sub("", text)
 
+
+def is_douyin_short_title(text: str) -> bool:
+    """Publish metadata: `抖音短标题：...` must never enter the X Article body."""
+    t = (text or "").strip()
+    while t.startswith(">"):
+        t = t[1:].lstrip()
+    return t.startswith("抖音短标题")
+
 _MIME_EXT = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -406,6 +414,8 @@ class _ArticleHTMLParser(HTMLParser):
 
         if not tag or not text:
             return
+        if is_douyin_short_title(text):
+            return
 
         if tag == "h1":
             if not self.title:
@@ -527,6 +537,9 @@ def parse_markdown_document(
 
         # skip empty
         if not stripped:
+            i += 1
+            continue
+        if is_douyin_short_title(stripped):
             i += 1
             continue
 

@@ -155,6 +155,49 @@ class ContentStateTests(unittest.TestCase):
             self.assertNotIn("-->", joined)
             self.assertIn("正文一段。", joined)
 
+    def test_douyin_short_title_blockquote_stripped(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img = root / "a.png"
+            img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+            md = root / "article.md"
+            md.write_text(
+                "# 标题\n\n"
+                "> 抖音短标题：AI做的PPT全页锁死改不了字？这3个坑上台前必查\n\n"
+                "正文一段。\n\n"
+                "![图](a.png)\n"
+                "▲ 图注\n",
+                encoding="utf-8",
+            )
+            doc = parse_article_document(md)
+            texts = [b.get("text", "") for b in doc.raw_blocks if b.get("kind") == "text"]
+            joined = "\n".join(texts)
+            self.assertNotIn("抖音短标题", joined)
+            self.assertIn("正文一段。", joined)
+            art = parse_article(md)
+            self.assertNotIn("抖音短标题", art.text)
+
+            html = root / "article.html"
+            html.write_text(
+                "<!DOCTYPE html><html><body>"
+                '<article id="article-content">'
+                "<h1>标题</h1>"
+                "<blockquote><p>抖音短标题：AI做的PPT全页锁死改不了字？这3个坑上台前必查</p></blockquote>"
+                "<p>正文一段。</p>"
+                '<p><img src="a.png" alt="图"/></p>'
+                "</article></body></html>",
+                encoding="utf-8",
+            )
+            html_doc = parse_article_document(html)
+            html_texts = [
+                b.get("text", "")
+                for b in html_doc.raw_blocks
+                if b.get("kind") == "text"
+            ]
+            html_joined = "\n".join(html_texts)
+            self.assertNotIn("抖音短标题", html_joined)
+            self.assertIn("正文一段。", html_joined)
+
     def test_bold_and_list_quote(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .content_state import ARTICLE_MAX_IMAGES
+from .content_state import ARTICLE_MAX_IMAGES, is_douyin_short_title
 
 IMAGE_MD_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -48,6 +48,8 @@ def parse_article(
     for line in lines:
         # skip caption lines under images (▲ ...)
         if line.strip().startswith("▲"):
+            continue
+        if is_douyin_short_title(line):
             continue
         imgs = list(IMAGE_MD_RE.finditer(line))
         if imgs:
