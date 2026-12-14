@@ -487,13 +487,44 @@ def _is_auth_api_error(record: dict | None) -> bool:
     return any(k in msg for k in ("未登录", "登录失效", "登录过期", "重新登录"))
 
 
+def _compact_cjk_spacing(text: str) -> str:
+    """Collapse redundant whitespace and spaces between CJK and ASCII/digits."""
+    s = re.sub(r"\s+", " ", text).strip()
+    compact = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[A-Za-z0-9])", "", s)
+    compact = re.sub(r"(?<=[A-Za-z0-9])\s+(?=[\u4e00-\u9fff])", "", compact)
+    return compact
+
+
 def _fit_toutiao_title(title: str, limit: int = 30) -> str:
-    """Fit title within Toutiao's 30-char limit cleanly without trailing dangling punctuation."""
-    clean = re.sub(r"\s+", " ", title).strip()
-    if len(clean) <= limit:
-        return clean
-    trimmed = clean[:limit].rstrip("，,、；;：:！？!? ")
-    return trimmed or clean[:limit]
+    """Compress >30-char titles into a natural <=30-char Toutiao title without mid-sentence truncation."""
+    compact = _compact_cjk_spacing(title)
+    if len(compact) <= limit:
+        return compact
+    stripped = _compact_cjk_spacing(re.sub(r"（[^）]*）|\([^)]*\)", "", compact))
+    if 8 <= len(stripped) <= limit:
+        return stripped
+    base = stripped if len(stripped) >= 8 else compact
+    clauses = [
+        c.strip()
+        for c in re.findall(r"[^？?！!：:｜|，,。；;]+[？?！!：:｜|，,。；;]?", base)
+        if c.strip()
+    ]
+    if len(clauses) >= 2:
+        candidates: list[str] = []
+        for idxs in (
+            list(range(1, len(clauses))),
+            [0, len(clauses) - 1],
+            list(range(len(clauses) - 1)),
+            [len(clauses) - 1],
+            [0],
+        ):
+            joined = "".join(clauses[i] for i in idxs).rstrip("，,、：:;； ")
+            if 8 <= len(joined) <= limit:
+                candidates.append(joined)
+        if candidates:
+            return max(candidates, key=len)
+    trimmed = base[:limit].rstrip("，,、；;：:！？!? ")
+    return trimmed or base[:limit]
 
 
 def _attach_publish_api_tracker(page: Page) -> list[dict]:

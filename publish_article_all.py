@@ -440,6 +440,7 @@ def main() -> int:
     parser.add_argument("--html", type=Path, default=None, help="Source HTML file (e.g. index.html) to convert to Markdown and publish.")
     parser.add_argument("--promote-from", type=Path, default=None, help="Optional draft-{HHMM}.md to move to --md.")
     parser.add_argument("--douyin-title", default="", help="Optional <=30-char title override for Douyin.")
+    parser.add_argument("--toutiao-title", default="", help="Optional <=30-char title override for Toutiao.")
     parser.add_argument("--tags", default="", help="Optional comma-separated tags appended when converting --html.")
     parser.add_argument("--skip-lint", action="store_true", help="Skip script_lint.py check.")
     parser.add_argument("--skip-html", action="store_true", help="Skip export_article_html.py.")
@@ -547,7 +548,11 @@ def main() -> int:
                     args.dry_run,
                     args.draft_only,
                     args.timeout,
-                    (["--title", args.douyin_title] if name == "douyin" and args.douyin_title else None),
+                    (
+                        ["--title", args.douyin_title]
+                        if name == "douyin" and args.douyin_title
+                        else (["--title", args.toutiao_title] if name == "toutiao" and args.toutiao_title else None)
+                    ),
                     args.keep_receipts,
                 ): name
                 for name, script, snap_tpl in selected
