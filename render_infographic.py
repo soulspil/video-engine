@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Render clean, watermark-free 1280x720 (2x DPR) infographics via Playwright using 6 fixed templates.
+"""Render clean, watermark-free 1200x840 (2x DPR) infographics via Playwright using 6 fixed templates.
 
-All text and card elements are constrained inside a centered 720x720 safe zone so neither
-Toutiao 3-image covers nor YouTube 1:1 feed previews clip any typography.
+All text sits inside an elevated 920px editorial card shell (832px inner text width, fitting
+inside an 840x840 1:1 center safe zone) for crisp mobile reading and zero thumbnail clipping.
 """
 
 from __future__ import annotations
@@ -55,37 +55,43 @@ def _walk_strings(obj: Any) -> list[str]:
 def _theme_vars(theme: str) -> dict[str, str]:
     if theme == "dark":
         return {
-            "bg": "#0F172A",
-            "grid": "rgba(148, 163, 184, 0.08)",
-            "panel": "#1E293B",
-            "panel_alt": "#162235",
+            "bg": "#090F1C",
+            "bg_grad": "linear-gradient(145deg, #090F1C 0%, #111B30 100%)",
+            "shell": "#131D31",
+            "shell_border": "rgba(148, 163, 184, 0.20)",
+            "shell_shadow": "0 24px 56px rgba(0, 0, 0, 0.45)",
+            "panel": "#1B2740",
+            "panel_alt": "#152036",
             "border": "rgba(148, 163, 184, 0.22)",
             "text": "#F8FAFC",
             "muted": "#CBD5E1",
             "accent": "#38BDF8",
-            "accent_bg": "rgba(56, 189, 248, 0.14)",
+            "accent_bg": "rgba(56, 189, 248, 0.16)",
             "good": "#34D399",
-            "good_bg": "rgba(52, 211, 153, 0.14)",
+            "good_bg": "rgba(52, 211, 153, 0.16)",
             "bad": "#FB7185",
-            "bad_bg": "rgba(251, 113, 133, 0.14)",
+            "bad_bg": "rgba(251, 113, 133, 0.16)",
             "warn": "#FBBF24",
-            "warn_bg": "rgba(251, 191, 36, 0.14)",
+            "warn_bg": "rgba(251, 191, 36, 0.16)",
         }
     return {
-        "bg": "#F6F5F0",
-        "grid": "rgba(15, 23, 42, 0.045)",
-        "panel": "#FFFFFF",
-        "panel_alt": "#F1EFE9",
-        "border": "rgba(15, 23, 42, 0.12)",
-        "text": "#111827",
-        "muted": "#4B5563",
-        "accent": "#0369A1",
+        "bg": "#EEF2F7",
+        "bg_grad": "linear-gradient(145deg, #EDF2F7 0%, #E3EAF3 100%)",
+        "shell": "#FFFFFF",
+        "shell_border": "rgba(15, 23, 42, 0.08)",
+        "shell_shadow": "0 20px 48px rgba(15, 23, 42, 0.08)",
+        "panel": "#F8FAFC",
+        "panel_alt": "#F1F5F9",
+        "border": "rgba(15, 23, 42, 0.10)",
+        "text": "#0F172A",
+        "muted": "#475569",
+        "accent": "#0284C7",
         "accent_bg": "#E0F2FE",
-        "good": "#047857",
+        "good": "#059669",
         "good_bg": "#D1FAE5",
-        "bad": "#BE123C",
+        "bad": "#E11D48",
         "bad_bg": "#FFE4E6",
-        "warn": "#B45309",
+        "warn": "#D97706",
         "warn_bg": "#FEF3C7",
     }
 
@@ -497,36 +503,38 @@ def build_html(template: str, data: dict[str, Any], theme: str) -> str:
     padding: 0;
   }}
   html, body {{
-    width: 1280px;
-    height: 720px;
+    width: 1200px;
+    height: 840px;
     overflow: hidden;
     font-family: {FONT_STACK};
     background-color: {c["bg"]};
-    background-image:
-      linear-gradient({c["grid"]} 1px, transparent 1px),
-      linear-gradient(90deg, {c["grid"]} 1px, transparent 1px);
-    background-size: 32px 32px;
+    background-image: {c["bg_grad"]};
     color: {c["text"]};
     display: flex;
     align-items: center;
     justify-content: center;
     -webkit-font-smoothing: antialiased;
   }}
-  /* Centered 720x720 safe zone (padded to 672x672 so 1:1 center crops never touch text) */
+  /* Elevated 920px editorial card shell: 832px inner text fits 840x840 1:1 crop */
   .safe-zone {{
-    width: 672px;
-    height: 672px;
+    width: 920px;
+    max-height: 760px;
+    background: {c["shell"]};
+    border: 1.5px solid {c["shell_border"]};
+    border-radius: 26px;
+    box-shadow: {c["shell_shadow"]};
+    padding: 40px 46px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 20px;
+    gap: 24px;
   }}
   .header {{
     border-left: 7px solid {c["accent"]};
     padding-left: 18px;
   }}
   .title {{
-    font-size: 34px;
+    font-size: 36px;
     font-weight: 800;
     line-height: 1.24;
     letter-spacing: -0.01em;
@@ -534,7 +542,7 @@ def build_html(template: str, data: dict[str, Any], theme: str) -> str:
   }}
   .subtitle {{
     margin-top: 8px;
-    font-size: 19px;
+    font-size: 20px;
     font-weight: 500;
     line-height: 1.4;
     color: {c["muted"]};
@@ -912,7 +920,7 @@ def render_infographic(
         browser = p.chromium.launch(headless=True)
         try:
             page = browser.new_page(
-                viewport={"width": 1280, "height": 720},
+                viewport={"width": 1200, "height": 840},
                 device_scale_factor=dpr,
             )
             page.set_content(html_str, wait_until="load")
@@ -924,7 +932,7 @@ def render_infographic(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Render 1280x720 (2x DPR) watermark-free infographic PNG using 6 fixed templates."
+        description="Render 1200x840 (2x DPR) watermark-free infographic PNG using 6 fixed templates."
     )
     parser.add_argument("--template", required=True, choices=TEMPLATES, help="Fixed infographic template name")
     parser.add_argument("--data", help="JSON string payload for the template")
