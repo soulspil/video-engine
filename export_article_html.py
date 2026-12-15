@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 IMG_LINE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
+AI_DISCLOSURE_RE = re.compile(r"^(?:注[：:]\s*)?(?:本文|内容)?含\s*AI\s*(?:辅助|协助)?生成内容")
 
 
 def _detect_mime(path: Path, data: bytes) -> str:
@@ -191,9 +192,13 @@ def markdown_to_rich_html(md_text: str, base_dir: Path) -> tuple[str, str, int, 
             continue
 
         _flush_list()
-        if idx == last_non_empty_idx and all(tok.startswith("#") and len(tok) > 1 for tok in s.split()):
+        if AI_DISCLOSURE_RE.match(s):
             body_parts.append(
-                f'<p style="margin:24px 0 0;font-size:14px;color:#0369a1;line-height:1.7;">{html.escape(s)}</p>'
+                f'<p style="margin:26px 0 6px;font-size:12px;color:#9ca3af;line-height:1.6;">{html.escape(s)}</p>'
+            )
+        elif idx == last_non_empty_idx and all(tok.startswith("#") and len(tok) > 1 for tok in s.split()):
+            body_parts.append(
+                f'<p style="margin:18px 0 0;font-size:14px;color:#0369a1;line-height:1.7;">{html.escape(s)}</p>'
             )
         else:
             body_parts.append(

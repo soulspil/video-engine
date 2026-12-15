@@ -211,5 +211,39 @@ class TestDouyinShortTitleIsolation(unittest.TestCase):
             self.assertNotIn("title_too_long", proc.stdout + proc.stderr)
 
 
+class TestAiDisclosureLine(unittest.TestCase):
+    def test_ensure_ai_disclosure_inserts_before_hashtags_and_renders_small_html(self):
+        import export_article_html as eah
+        import publish_article_all as paa
+        import publish_douyin_article as pda
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            md_path = root / "article-1115.md"
+            md_path.write_text(
+                "# 测试主标题：如何避开这个坑\n\n"
+                "## 一、核心做法\n\n"
+                "这是正文结尾段落。\n\n"
+                "#AI实用派 #办公提效 #避坑指南 #效率工具\n",
+                encoding="utf-8",
+            )
+            changed = paa.ensure_ai_disclosure(md_path)
+            self.assertTrue(changed)
+            updated = md_path.read_text(encoding="utf-8")
+            self.assertIn(paa.AI_DISCLOSURE_LINE, updated)
+            self.assertTrue(updated.rstrip().endswith("#AI实用派 #办公提效 #避坑指南 #效率工具"))
+            # Idempotent on second call
+            self.assertFalse(paa.ensure_ai_disclosure(md_path))
+
+            _, inner_html, _, _ = eah.markdown_to_rich_html(updated, root)
+            self.assertIn('font-size:12px;color:#9ca3af', inner_html)
+            self.assertIn("注：本文含 AI 生成内容，仅供参考。", inner_html)
+
+            douyin_parsed = pda.parse_article_for_douyin(md_path)
+            joined_segments = "".join(val for kind, val in douyin_parsed["segments"] if kind == "html")
+            self.assertIn("<small>注：本文含 AI 生成内容，仅供参考。</small>", joined_segments)
+            self.assertNotIn("注：本文含 AI 生成内容", douyin_parsed["summary"])
+
+
 if __name__ == "__main__":
     unittest.main()

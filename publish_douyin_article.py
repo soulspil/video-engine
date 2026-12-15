@@ -252,9 +252,12 @@ def parse_article_for_douyin(
             continue
 
         _flush_list()
-        if not first_plain_para and not line.startswith("▲"):
-            first_plain_para = _strip_inline_plain(line)
-        html_parts.append(f"<p>{_format_inline_md(line)}</p>")
+        if re.match(r"^(?:注[：:]\s*)?(?:本文|内容)?含\s*AI\s*(?:辅助|协助)?生成内容", line):
+            html_parts.append(f'<p style="font-size:12px;color:#9ca3af;"><small>{_format_inline_md(line)}</small></p>')
+        else:
+            if not first_plain_para and not line.startswith("▲"):
+                first_plain_para = _strip_inline_plain(line)
+            html_parts.append(f"<p>{_format_inline_md(line)}</p>")
 
     _flush_html()
 

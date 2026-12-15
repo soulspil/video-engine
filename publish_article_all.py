@@ -29,6 +29,38 @@ PLATFORM_SPECS = [
     ("xiaohongshu", ENGINE_DIR / "publish_xiaohongshu_article.py", "xiaohongshu-{stem}.json"),
 ]
 
+AI_DISCLOSURE_LINE = "注：本文含 AI 生成内容，仅供参考。"
+AI_DISCLOSURE_RE = re.compile(r"^(?:注[：:]\s*)?(?:本文|内容)?含\s*AI\s*(?:辅助|协助)?生成内容")
+
+
+def ensure_ai_disclosure(md_path: Path, disclosure_line: str = AI_DISCLOSURE_LINE) -> bool:
+    """Insert a subtle AI disclosure line right before trailing #hashtags if missing."""
+    raw = md_path.read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    non_empty = [idx for idx, ln in enumerate(lines) if ln.strip()]
+    if not non_empty:
+        return False
+
+    tail_indices = non_empty[-6:]
+    if any(AI_DISCLOSURE_RE.match(lines[idx].strip()) for idx in tail_indices):
+        return False
+
+    last_idx = non_empty[-1]
+    last_tokens = lines[last_idx].strip().split()
+    has_trailing_tags = bool(last_tokens) and all(t.startswith("#") and len(t) > 1 for t in last_tokens)
+
+    if has_trailing_tags:
+        before = lines[:last_idx]
+        while before and not before[-1].strip():
+            before.pop()
+        updated = before + ["", disclosure_line, "", lines[last_idx]]
+    else:
+        trimmed = lines[: last_idx + 1]
+        updated = trimmed + ["", disclosure_line]
+
+    md_path.write_text("\n".join(updated) + "\n", encoding="utf-8")
+    return True
+
 
 def _run_step(cmd: list[str], timeout: int = 300) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -501,6 +533,9 @@ def main() -> int:
         if not md_path.is_file():
             print(json.dumps({"status": "ERROR", "error": f"article not found: {md_path}"}, ensure_ascii=False))
             return 1
+
+        if not args.dry_run:
+            ensure_ai_disclosure(md_path)
 
         summary: dict[str, Any] = {"md": str(md_path), "dry_run": args.dry_run}
         if source_html is not None:

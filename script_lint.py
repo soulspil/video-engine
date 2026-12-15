@@ -385,6 +385,7 @@ ARTICLE_DATA_REF_CUE_RE = re.compile(
     r"(?:相当于|好比|平时|日常|满格|普通|一般|对比|相比|不到|只有|超过|几倍|十倍|百倍|千倍|倍|大约|差不多)"
 )
 ARTICLE_BOLD_SPAN_RE = re.compile(r"\*\*([^*]+)\*\*")
+ARTICLE_AI_DISCLOSURE_RE = re.compile(r"^(?:注[：:]\s*)?(?:本文|内容)?含\s*AI\s*(?:辅助|协助)?生成内容")
 ARTICLE_FLOW_IMG_SRC_RE = re.compile(r"(?:^|[-_/])flow(?:[-_.]|steps|$)", re.IGNORECASE)
 ARTICLE_CHECKLIST_IMG_SRC_RE = re.compile(r"(?:^|[-_/])checklist(?:[-_.]|card|$)", re.IGNORECASE)
 ARTICLE_FORBIDDEN_CLICHES: list[tuple[re.Pattern[str], str]] = [
@@ -1239,10 +1240,12 @@ def lint_article(path: Path, lexicon_dir: Path) -> dict:
                         high_threshold_hits.append(hm.group(0))
 
         is_last_line = idx == non_empty_indices[-1]
+        is_ai_disclosure = bool(ARTICLE_AI_DISCLOSURE_RE.match(s))
         if (
             s
             and not in_code_fence
             and not is_last_line
+            and not is_ai_disclosure
             and not s.startswith(("#", "▲", ">", "!", "---", "<!--"))
         ):
             clean_len = len(re.sub(r"[*`]", "", s))
@@ -1273,7 +1276,7 @@ def lint_article(path: Path, lexicon_dir: Path) -> dict:
                         f"[L{lineno}] (missing_data_reference): 专业参数/数值 '{tv.group(0)}' 附近未检测到日常参照物或倍数对比（需紧跟补充外行能看懂的量级对比）"
                     )
 
-        if not in_code_fence and s and not s.startswith(("#", "![", "---", "<!--")):
+        if not in_code_fence and s and not is_ai_disclosure and not s.startswith(("#", "![", "---", "<!--")):
             prose_lines.append(s)
             # Prompt templates / quote blocks (>) and code fences do not count toward article word-count limit.
             if not s.startswith(">"):
