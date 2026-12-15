@@ -950,7 +950,7 @@ def _collect_style_warnings(text: str) -> tuple[list[str], list[str], list[str]]
     named_llm_hits = _find_unique_regex_hits(NAMED_LLM_RE, text)
     academic_hits = _find_unique_regex_hits(ACADEMIC_EN_CITATION_RE, text)
     warns: list[str] = [
-        f"AI 实名大模型提示：命中 `{hit}`（AI 稿件不点名或拉踩具体商业大模型/软件，建议改为「手机里的 AI 助手 / 电脑上的对话工具」等自然口语，除非属必需官方出处）"
+        f"品牌中立提示：命中 `{hit}`（允许保留具体软件/协议真名以防自造黑话，建议并列 2 个常见入口保持客观中立，勿拉踩单一厂商）"
         for hit in named_llm_hits
     ]
     warns.extend(
