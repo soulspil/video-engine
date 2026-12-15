@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render clean, watermark-free 1280x720 (2x DPR) infographics via Playwright using 4 fixed templates.
+"""Render clean, watermark-free 1280x720 (2x DPR) infographics via Playwright using 6 fixed templates.
 
 All text and card elements are constrained inside a centered 720x720 safe zone so neither
 Toutiao 3-image covers nor YouTube 1:1 feed previews clip any typography.
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -17,7 +18,14 @@ from typing import Any
 
 from playwright.sync_api import sync_playwright
 
-TEMPLATES = ("CompareCard", "FlowSteps", "MythVsFact", "ChecklistCard")
+TEMPLATES = (
+    "CompareCard",
+    "FlowSteps",
+    "MythVsFact",
+    "ChecklistCard",
+    "BarChartCard",
+    "TrendChartCard",
+)
 THEMES = ("light", "dark")
 FONT_STACK = "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif"
 
@@ -178,6 +186,277 @@ def _render_checklist_card(data: dict[str, Any]) -> str:
     return '<div class="ck-list">' + "".join(rows) + "</div>" + tip_html
 
 
+def _tone_color(c: dict[str, str], tone: str | None, default: str = "accent") -> tuple[str, str]:
+    key = str(tone or default).strip().lower()
+    mapping = {
+        "accent": (c["accent"], c["accent_bg"]),
+        "good": (c["good"], c["good_bg"]),
+        "bad": (c["bad"], c["bad_bg"]),
+        "warn": (c["warn"], c["warn_bg"]),
+        "muted": (c["muted"], c["panel_alt"]),
+    }
+    return mapping.get(key, mapping[default])
+
+
+def _fmt_num(val: float) -> str:
+    if abs(val - round(val)) < 1e-6:
+        return str(int(round(val)))
+    return f"{val:.2f}".rstrip("0").rstrip(".")
+
+
+def _nice_axis_max(raw_max: float) -> float:
+    if raw_max <= 0:
+        return 10.0
+    exp = math.floor(math.log10(raw_max))
+    base = 10 ** exp
+    norm = raw_max / base
+    for step in (1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0):
+        if norm <= step + 1e-9:
+            return step * base
+    return 10.0 * base
+
+
+def _render_bar_chart_card(data: dict[str, Any], c: dict[str, str]) -> str:
+    items = (data.get("items") or [])[:6]
+    unit = _esc(data.get("unit") or "")
+    callout = _esc(data.get("callout") or "")
+    baseline = data.get("baseline") or {}
+    base_val = baseline.get("value") if isinstance(baseline, dict) else None
+    base_label = _esc(baseline.get("label") or "") if isinstance(baseline, dict) else ""
+
+    numeric_vals: list[float] = []
+    for item in items:
+        try:
+            numeric_vals.append(max(0.0, float((item or {}).get("value", 0))))
+        except (TypeError, ValueError):
+            numeric_vals.append(0.0)
+    if base_val is not None:
+        try:
+            numeric_vals.append(max(0.0, float(base_val)))
+        except (TypeError, ValueError):
+            base_val = None
+
+    raw_max = max(numeric_vals) if numeric_vals else 10.0
+    if data.get("maxValue") is not None:
+        try:
+            axis_max = max(float(data["maxValue"]), raw_max, 1e-6)
+        except (TypeError, ValueError):
+            axis_max = _nice_axis_max(raw_max)
+    else:
+        axis_max = _nice_axis_max(raw_max)
+
+    base_pct = None
+    if base_val is not None and axis_max > 0:
+        base_pct = max(0.0, min(100.0, (float(base_val) / axis_max) * 100.0))
+
+    rows_html: list[str] = []
+    for idx, item in enumerate(items):
+        obj = item or {}
+        label = _esc(obj.get("label") or f"项目 {idx + 1}")
+        val = numeric_vals[idx]
+        disp = _esc(obj.get("displayValue") or (f"{_fmt_num(val)} {unit}".strip() if unit else _fmt_num(val)))
+        tag = _esc(obj.get("tag") or "")
+        fg, bg = _tone_color(c, obj.get("tone"), default="accent")
+        pct = 0.0 if val <= 0 else max(2.5, min(100.0, (val / axis_max) * 100.0))
+        tag_html = f'<span class="bar-tag" style="background:{bg};color:{fg};">{tag}</span>' if tag else ""
+        base_line_html = (
+            f'<div class="bar-baseline" style="left:{base_pct:.2f}%;"></div>'
+            if base_pct is not None
+            else ""
+        )
+        rows_html.append(
+            '<div class="bar-row">'
+            '  <div class="bar-head">'
+            f'    <div class="bar-label-wrap"><span class="bar-label">{label}</span>{tag_html}</div>'
+            f'    <span class="bar-value" style="color:{fg};">{disp}</span>'
+            "  </div>"
+            '  <div class="bar-track">'
+            f'    <div class="bar-fill" style="width:{pct:.2f}%;background:{fg};"></div>'
+            f'    {base_line_html}'
+            "  </div>"
+            "</div>"
+        )
+
+    legend_html = ""
+    if base_pct is not None and base_label:
+        base_num = _fmt_num(float(base_val))
+        base_disp = f"{base_num} {unit}".strip() if unit else base_num
+        legend_html = (
+            '<div class="chart-legend-row">'
+            f'  <span class="baseline-chip"><span class="baseline-swatch"></span>参考线：{base_label}（{base_disp}）</span>'
+            + (f'<span class="unit-chip">单位：{unit}</span>' if unit else "")
+            + "</div>"
+        )
+    elif unit:
+        legend_html = f'<div class="chart-legend-row"><span class="unit-chip">单位：{unit}</span></div>'
+
+    callout_html = f'<div class="chart-callout"><strong>数据结论：</strong>{callout}</div>' if callout else ""
+    return '<div class="chart-panel">' + legend_html + '<div class="bar-list">' + "".join(rows_html) + "</div></div>" + callout_html
+
+
+def _render_trend_chart_card(data: dict[str, Any], c: dict[str, str]) -> str:
+    x_labels = [str(x or "") for x in (data.get("xLabels") or [])][:8]
+    raw_series = (data.get("series") or [])[:3]
+    y_unit = _esc(data.get("yUnit") or "")
+    callout = _esc(data.get("callout") or "")
+
+    n_pts = len(x_labels)
+    if n_pts < 2 or not raw_series:
+        return '<div class="chart-panel"><div class="chart-empty">趋势图至少需要 2 个横轴节点与 1 组数据</div></div>'
+
+    parsed_series: list[dict[str, Any]] = []
+    all_vals: list[float] = []
+    default_tones = ["bad", "good", "accent"]
+    for s_idx, s in enumerate(raw_series):
+        sobj = s or {}
+        vals: list[float] = []
+        raw_vals = sobj.get("values") or []
+        raw_disp = sobj.get("displayValues") or []
+        for i in range(n_pts):
+            try:
+                v = float(raw_vals[i]) if i < len(raw_vals) else 0.0
+            except (TypeError, ValueError):
+                v = 0.0
+            vals.append(v)
+            all_vals.append(v)
+        disp_vals = [
+            str(raw_disp[i]) if i < len(raw_disp) and raw_disp[i] is not None else _fmt_num(vals[i])
+            for i in range(n_pts)
+        ]
+        fg, bg = _tone_color(c, sobj.get("tone"), default=default_tones[s_idx % len(default_tones)])
+        parsed_series.append(
+            {
+                "name": _esc(sobj.get("name") or f"曲线 {s_idx + 1}"),
+                "fg": fg,
+                "bg": bg,
+                "vals": vals,
+                "disp": disp_vals,
+            }
+        )
+
+    y_min = 0.0
+    min_v = min(all_vals) if all_vals else 0.0
+    if min_v < 0:
+        y_min = min_v
+    raw_max = max(all_vals) if all_vals else 10.0
+    y_max = _nice_axis_max(raw_max if raw_max > y_min else y_min + 10.0)
+    if data.get("yMax") is not None:
+        try:
+            y_max = max(float(data["yMax"]), raw_max, y_min + 1e-6)
+        except (TypeError, ValueError):
+            pass
+
+    svg_w = 628
+    svg_h = 304 if callout else 356
+    pad_l, pad_r, pad_t, pad_b = 64, 34, 42, 52
+    plot_w = svg_w - pad_l - pad_r
+    plot_h = svg_h - pad_t - pad_b
+
+    def _x_at(i: int) -> float:
+        return pad_l + (plot_w * i / max(1, n_pts - 1))
+
+    def _y_at(v: float) -> float:
+        span = max(1e-9, y_max - y_min)
+        ratio = (v - y_min) / span
+        return pad_t + plot_h * (1.0 - ratio)
+
+    svg_parts: list[str] = []
+    # Horizontal grid + 5 Y-ticks (4 intervals -> crisp integer ticks for 10/20/40/60/80/100)
+    for tick_i in range(5):
+        frac = tick_i / 4.0
+        tick_val = y_min + (y_max - y_min) * frac
+        yy = _y_at(tick_val)
+        dash = ' stroke-dasharray="5,5"' if tick_i > 0 else ""
+        stroke = c["border"]
+        svg_parts.append(
+            f'<line x1="{pad_l}" y1="{yy:.1f}" x2="{svg_w - pad_r}" y2="{yy:.1f}" '
+            f'stroke="{stroke}" stroke-width="1.5"{dash} />'
+        )
+        svg_parts.append(
+            f'<text x="{pad_l - 10}" y="{yy + 5:.1f}" text-anchor="end" '
+            f'font-size="13" font-weight="600" fill="{c["muted"]}">{_esc(_fmt_num(tick_val))}</text>'
+        )
+
+    if y_unit:
+        svg_parts.append(
+            f'<text x="{pad_l - 10}" y="{pad_t - 18}" text-anchor="end" '
+            f'font-size="13" font-weight="700" fill="{c["muted"]}">{y_unit}</text>'
+        )
+
+    # X-axis labels
+    x_font = 12 if n_pts >= 6 else 13
+    for i, xl in enumerate(x_labels):
+        xx = _x_at(i)
+        anchor = "start" if i == 0 else ("end" if i == n_pts - 1 else "middle")
+        svg_parts.append(
+            f'<text x="{xx:.1f}" y="{svg_h - 10}" text-anchor="{anchor}" '
+            f'font-size="{x_font}" font-weight="700" fill="{c["muted"]}">{_esc(xl)}</text>'
+        )
+
+    # Area fill for primary series when single series
+    if len(parsed_series) == 1:
+        ps = parsed_series[0]
+        pts_str = " ".join(f"{_x_at(i):.1f},{_y_at(ps['vals'][i]):.1f}" for i in range(n_pts))
+        base_y = _y_at(y_min)
+        area_pts = f"{_x_at(0):.1f},{base_y:.1f} {pts_str} {_x_at(n_pts - 1):.1f},{base_y:.1f}"
+        svg_parts.append(f'<polygon points="{area_pts}" fill="{ps["fg"]}" fill-opacity="0.13" />')
+
+    # Polylines and markers
+    for ps in parsed_series:
+        pts_str = " ".join(f"{_x_at(i):.1f},{_y_at(ps['vals'][i]):.1f}" for i in range(n_pts))
+        svg_parts.append(
+            f'<polyline fill="none" stroke="{ps["fg"]}" stroke-width="4" '
+            f'stroke-linecap="round" stroke-linejoin="round" points="{pts_str}" />'
+        )
+        for i in range(n_pts):
+            cx = _x_at(i)
+            cy = _y_at(ps["vals"][i])
+            svg_parts.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6" fill="{ps["fg"]}" '
+                f'stroke="{c["panel"]}" stroke-width="2.5" />'
+            )
+
+    # Value labels with anti-collision vertical placement (highest point above, lower point below)
+    for i in range(n_pts):
+        ordered = sorted(range(len(parsed_series)), key=lambda s_idx: parsed_series[s_idx]["vals"][i], reverse=True)
+        prev_ly: float | None = None
+        for rank, s_idx in enumerate(ordered):
+            ps = parsed_series[s_idx]
+            cx = _x_at(i)
+            cy = _y_at(ps["vals"][i])
+            anchor = "start" if i == 0 else ("end" if i == n_pts - 1 else "middle")
+            if rank == 0:
+                ly = cy - 13
+                if ly < 16:
+                    ly = cy + 21
+            else:
+                ly = cy + 21
+                if prev_ly is not None and ly - prev_ly < 18:
+                    ly = prev_ly + 18
+                max_ly = svg_h - 32
+                if ly > max_ly:
+                    ly = max_ly
+            prev_ly = ly
+            svg_parts.append(
+                f'<text x="{cx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
+                f'font-size="13" font-weight="800" fill="{ps["fg"]}">{_esc(ps["disp"][i])}</text>'
+            )
+
+    legend_items = "".join(
+        f'<span class="series-pill"><span class="series-dot" style="background:{ps["fg"]};"></span>{ps["name"]}</span>'
+        for ps in parsed_series
+    )
+    legend_html = (
+        '<div class="chart-legend-row">'
+        f'  <div class="series-legend">{legend_items}</div>'
+        + (f'  <span class="unit-chip">纵轴：{y_unit}</span>' if y_unit else "")
+        + "</div>"
+    )
+    svg_html = f'<svg class="trend-svg" viewBox="0 0 {svg_w} {svg_h}" width="{svg_w}" height="{svg_h}">{"".join(svg_parts)}</svg>'
+    callout_html = f'<div class="chart-callout"><strong>趋势结论：</strong>{callout}</div>' if callout else ""
+    return '<div class="chart-panel">' + legend_html + svg_html + "</div>" + callout_html
+
+
 def build_html(template: str, data: dict[str, Any], theme: str) -> str:
     if template not in TEMPLATES:
         raise ValueError(f"Unsupported template '{template}'. Must be one of: {', '.join(TEMPLATES)}")
@@ -198,8 +477,12 @@ def build_html(template: str, data: dict[str, Any], theme: str) -> str:
         body_html = _render_flow_steps(data)
     elif template == "MythVsFact":
         body_html = _render_myth_vs_fact(data)
-    else:
+    elif template == "ChecklistCard":
         body_html = _render_checklist_card(data)
+    elif template == "BarChartCard":
+        body_html = _render_bar_chart_card(data, c)
+    else:
+        body_html = _render_trend_chart_card(data, c)
 
     subtitle_html = f'<div class="subtitle">{subtitle}</div>' if subtitle else ""
 
@@ -466,6 +749,139 @@ def build_html(template: str, data: dict[str, Any], theme: str) -> str:
     line-height: 1.42;
     font-weight: 600;
   }}
+
+  /* BarChartCard & TrendChartCard */
+  .chart-panel {{
+    background: {c["panel"]};
+    border: 2px solid {c["border"]};
+    border-radius: 18px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }}
+  .chart-legend-row {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }}
+  .unit-chip, .baseline-chip, .series-pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 14px;
+    font-weight: 700;
+    color: {c["muted"]};
+    background: {c["panel_alt"]};
+    border: 1px solid {c["border"]};
+    border-radius: 999px;
+    padding: 4px 12px;
+  }}
+  .baseline-swatch {{
+    width: 14px;
+    height: 0;
+    border-top: 2px dashed {c["text"]};
+  }}
+  .series-legend {{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }}
+  .series-dot {{
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+  }}
+  .bar-list {{
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+  }}
+  .bar-row {{
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }}
+  .bar-head {{
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }}
+  .bar-label-wrap {{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }}
+  .bar-label {{
+    font-size: 18px;
+    font-weight: 700;
+    color: {c["text"]};
+    line-height: 1.3;
+  }}
+  .bar-tag {{
+    font-size: 12px;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }}
+  .bar-value {{
+    font-size: 18px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }}
+  .bar-track {{
+    position: relative;
+    width: 100%;
+    height: 20px;
+    background: {c["panel_alt"]};
+    border: 1px solid {c["border"]};
+    border-radius: 999px;
+    overflow: hidden;
+  }}
+  .bar-fill {{
+    height: 100%;
+    border-radius: 999px;
+  }}
+  .bar-baseline {{
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 2px dashed {c["text"]};
+    opacity: 0.7;
+  }}
+  .trend-svg {{
+    width: 100%;
+    height: auto;
+    display: block;
+  }}
+  .chart-callout {{
+    background: {c["accent_bg"]};
+    color: {c["text"]};
+    border: 2px solid {c["border"]};
+    border-radius: 14px;
+    padding: 12px 16px;
+    font-size: 17px;
+    line-height: 1.42;
+    font-weight: 600;
+  }}
+  .chart-callout strong {{
+    color: {c["accent"]};
+  }}
+  .chart-empty {{
+    font-size: 17px;
+    color: {c["muted"]};
+    text-align: center;
+    padding: 40px 12px;
+  }}
 </style>
 </head>
 <body>
@@ -508,7 +924,7 @@ def render_infographic(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Render 1280x720 (2x DPR) watermark-free infographic PNG using 4 fixed templates."
+        description="Render 1280x720 (2x DPR) watermark-free infographic PNG using 6 fixed templates."
     )
     parser.add_argument("--template", required=True, choices=TEMPLATES, help="Fixed infographic template name")
     parser.add_argument("--data", help="JSON string payload for the template")

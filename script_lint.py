@@ -350,6 +350,8 @@ BARE_DOMAIN_RE = re.compile(
 # Article-mode constants & patterns (Phase 3 hard rules)
 ARTICLE_MIN_IMAGES = 2
 ARTICLE_MIN_IMAGE_WIDTH = 600
+ARTICLE_MAX_CHARS_ERROR = 2200
+ARTICLE_MIN_CHARS_WARN = 600
 ARTICLE_MAX_PARAGRAPH_CHARS_WARN = 65
 ARTICLE_MAX_PARAGRAPH_CHARS_ERROR = 80
 ARTICLE_MAX_BULLET_CHARS_WARN = 85
@@ -1305,10 +1307,10 @@ def lint_article(path: Path, lexicon_dir: Path) -> dict:
                 f"[GLOBAL] (novice_threshold_unsplit): 检测到高门槛操作 '{high_threshold_hits[0]}'；大众教程禁止在普通步骤中混入改后缀/改编码/命令行/.ics 操作，若客观绕不开必须拆分为「手机直接能用的极简版」与「电脑进阶版」"
             )
     if h2_count < 2:
-        warnings.append(f"[GLOBAL] (h2_count): 正文二级标题 `## ` 偏少（当前 {h2_count} 个），建议 2~4 个提升移动端扫读体验")
+        warnings.append(f"[GLOBAL] (h2_count): 正文二级标题 `## ` 偏少（当前 {h2_count} 个），建议 2~6 个提升移动端扫读体验")
     if image_count < ARTICLE_MIN_IMAGES:
         errors.append(
-            f"[GLOBAL] (min_images): 本地配图不足 {ARTICLE_MIN_IMAGES} 张（当前 {image_count} 张），请按需配置至少 {ARTICLE_MIN_IMAGES} 张高增量配图（建议封面+实景+信息图齐全）"
+            f"[GLOBAL] (min_images): 本地配图不足 {ARTICLE_MIN_IMAGES} 张（当前 {image_count} 张），请按内容密度与数据需求配置至少 {ARTICLE_MIN_IMAGES} 张高增量配图（不设上限，可多配数据图/实景图）"
         )
     if flow_imgs and checklist_imgs:
         errors.append(
@@ -1352,10 +1354,12 @@ def lint_article(path: Path, lexicon_dir: Path) -> dict:
 
     joined_flat = "".join(prose_lines)
     clean_chars = len(PUNCT_RE.sub("", "".join(char_count_lines)))
-    if clean_chars > 1500:
-        errors.append(f"篇幅超出硬上限：正文去标点 {clean_chars} 字 > 1500 字上限（推荐 1000~1400 字），请精简。")
-    elif clean_chars < 600:
-        warnings.append(f"篇幅偏短：正文去标点 {clean_chars} 字，建议充实至 1000~1400 字。")
+    if clean_chars > ARTICLE_MAX_CHARS_ERROR:
+        errors.append(
+            f"篇幅超出硬上限：正文去标点 {clean_chars} 字 > {ARTICLE_MAX_CHARS_ERROR} 字上限（常规实用篇推荐 1100~1500 字，数据/深度展开篇可写至 1500~{ARTICLE_MAX_CHARS_ERROR} 字），请精简。"
+        )
+    elif clean_chars < ARTICLE_MIN_CHARS_WARN:
+        warnings.append(f"篇幅偏短：正文去标点 {clean_chars} 字，建议充实至 1100~1500 字。")
 
     for pat, reason in AI_SLOP_ERRORS:
         for m in re.finditer(pat, joined_flat):

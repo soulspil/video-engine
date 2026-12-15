@@ -276,6 +276,55 @@ class TestArticleUpgradeLints(unittest.TestCase):
             self.assertIn("visual_pacing_bold", warns)
             self.assertNotIn("missing_closing_question", warns)
 
+    def test_allows_rich_long_article_up_to_2200_chars_with_six_images(self) -> None:
+        para = "把不同场景下的手机待机功耗摊开对比，你会发现满格信号只有几毫瓦，而一进地下车库发射功率会瞬间拉满到几百毫瓦。"
+        # Build ~1700 clean CJK chars across multiple short <= 80 char paragraphs
+        paragraphs = "\n\n".join(para for _ in range(32))
+        body = f"""# 手机一进车库就掉电？用这 6 张图看清后台功耗真相
+
+## 先看不同信号下的实测差距
+
+**弱信号下的持续搜网，才是手机发烫掉电的真正元凶。**
+
+{paragraphs}
+
+**改用双卡主副切换和临时飞行模式，比关后台省电有效得多。**
+
+![封面实景](images/1700-01-sample.png)
+▲ 地下车库低信号测试场景
+
+![各场景功耗对比柱状图](images/1700-02-sample.png)
+▲ 满格与弱网发射功率柱状对比
+
+![功率随信号衰减变化趋势](images/1700-03-sample.png)
+▲ 信号下降时发射功耗飙升曲线
+
+![双卡待机发热实拍](images/1700-04-sample.png)
+▲ 连续搜网二十分钟后的机身温度
+
+![原理对比图](images/1700-05-sample.png)
+▲ 正常待机与频繁切基站原理差异
+
+![两步稳网流程图](images/1700-06-sample.png)
+▲ 进出地库稳网降耗两步操作
+
+> 避坑提示：进地库前如果不用导航，切十秒飞行模式重连最省电。
+
+你平时进电梯或者地库时手机掉电快吗？
+
+#数码避坑 #手机省电 #信号原理 #用机技巧
+"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            md_path = _write_sample_article(Path(tmpdir), body)
+            img_dir = Path(tmpdir) / "images"
+            for i in range(4, 7):
+                (img_dir / f"1700-0{i}-sample.png").write_bytes(MINIMAL_PNG)
+            result = script_lint.lint_article(md_path, self.lexicon_dir)
+            self.assertEqual(result["errors"], [], f"Unexpected errors: {result['errors']}")
+            self.assertEqual(result["metrics"]["images"], 6)
+            self.assertGreater(result["metrics"]["chars_no_punct"], 1500)
+            self.assertLessEqual(result["metrics"]["chars_no_punct"], 2200)
+
 
 if __name__ == "__main__":
     unittest.main()
