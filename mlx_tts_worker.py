@@ -136,6 +136,12 @@ def normalize_zh_numbers_for_tts(text: str) -> str:
     def _repl_year(m: re.Match[str]) -> str:
         return "".join(_DIGITS_ZH[int(c)] for c in m.group(1)) + "年"
 
+    def _repl_ipv4(m: re.Match[str]) -> str:
+        octets = m.groups()
+        if any(int(o) > 255 for o in octets):
+            return m.group(0)
+        return "点".join("".join(_DIGITS_ZH[int(c)] for c in o) for o in octets)
+
     def _repl_dec(m: re.Match[str]) -> str:
         a, b = m.group(1), m.group(2)
         return f"{_int_to_zh(a)}点{''.join(_DIGITS_ZH[int(c)] for c in b)}"
@@ -153,6 +159,8 @@ def normalize_zh_numbers_for_tts(text: str) -> str:
     out = re.sub(r"(?<![\w/])(\d{1,4})/(\d{1,5})(?=[^\d/]|$)", _repl_frac, out)
     out = re.sub(r"(\d+(?:\.\d+)?)\s*%", _repl_pct, out)
     out = re.sub(r"\b((?:19|20)\d{2})年", _repl_year, out)
+    out = re.sub(r"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])", _repl_ipv4, out)
+    out = re.sub(r"(?<![\d.])(\d{1,3})点(\d{1,3})点(\d{1,3})点(\d{1,3})(?![\d.])", _repl_ipv4, out)
     out = re.sub(r"(\d+)\.(\d+)", _repl_dec, out)
     out = re.sub(r"\d+", _repl_int, out)
     return out
