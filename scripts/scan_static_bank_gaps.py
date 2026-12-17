@@ -40,17 +40,20 @@ GENERIC_TAGS = {
 }
 
 DARK_IMAGE_STYLE_SUFFIX = (
-    "Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro "
-    "hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) "
-    "rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for "
-    "titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks."
+    "Photorealistic dark editorial studio photography (#12151C obsidian backdrop), concrete real-world "
+    "hardware/life objects or sleek matte-black carbon-fiber industrial humanoid robot (modern realistic "
+    "engineering design, not cartoonish, no abstract glowing cubes), subtle cool cyan (#38BDF8) and warm "
+    "amber (#F59E0B) rim lighting, 50mm lens shallow depth of field, vertical 9:16 composition, clean dark "
+    "negative space in top 22% and bottom 20% for titles and subtitles, strictly zero text, zero letters, "
+    "zero numbers, zero logos, zero watermarks."
 )
 
 DARK_BROLL_STYLE_SUFFIX = (
-    "Dark obsidian (#1C1F26) 3D tech motion scene with a prominent luminous electric-blue (#3B82F6) and "
-    "warm-amber (#FFD60A) glowing geometric/hardware centerpiece in the middle 45% of the frame, actively "
-    "flowing neon light streams and drifting volumetric particles, smooth continuous camera dolly-in and "
-    "orbital sweep, vertical 9:16 framing, high contrast, zero text, zero watermarks."
+    "Photorealistic dark-editorial cinematic macro footage (#12151C obsidian atmosphere) focusing on "
+    "real-world physical tech hardware, human/robotic interaction, or tangible studio props (avoid abstract "
+    "floating glass cubes), subtle cool cyan (#38BDF8) and warm amber (#F59E0B) practical rim lighting, "
+    "smooth continuous camera dolly-in or orbital pan, vertical 9:16 framing, high contrast, strictly zero "
+    "text, zero letters, zero logos, zero watermarks."
 )
 
 # Diagnostic corrective prompt patches applied automatically on retry after audit rejection
