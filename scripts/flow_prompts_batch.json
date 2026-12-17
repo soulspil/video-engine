@@ -1,0 +1,82 @@
+{
+  "description": "Batch prompts and metadata mapping (bank + tags + prompt) for Google Flow submission and ingestion",
+  "items": [
+    {
+      "id": "flow_intro_security_radar",
+      "type": "A",
+      "bank": "intro_bg",
+      "tags": ["security", "privacy", "scam", "warning", "alert"],
+      "prompt": "Deep obsidian navy minimalist tech background, subtle volumetric cyan radar light beam slowly sweeping across the upper mid-frame with faint warm amber rim reflections near the edges, very dark uncluttered center and bottom areas for text overlay, slow steady cinematic camera push-in, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_intro_silicon_depth",
+      "type": "A",
+      "bank": "intro_bg",
+      "tags": ["hardware", "chip", "mechanism", "science", "tech"],
+      "prompt": "Dark moody minimalist tech background, deep charcoal and midnight blue tones, distant out-of-focus silicon micro-grid and soft volumetric electric blue light rays slowly drifting upward from the corners, clean dark negative space across the middle and bottom third, smooth slow cinematic push-in, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_intro_amber_prism",
+      "type": "A",
+      "bank": "intro_bg",
+      "tags": ["ai", "tips", "pitfall", "compare", "general"],
+      "prompt": "Dark charcoal obsidian studio background, sleek dark glass geometric facets along the outer borders catching subtle drifting electric blue and warm amber rim light, soft floating bokeh dust particles, wide clean dark center area for headline overlay, slow continuous orbital camera drift, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_fiber_network",
+      "type": "B",
+      "bank": "broll_bank",
+      "tags": ["wifi", "router", "5g", "network", "signal", "fiber"],
+      "prompt": "Macro cinematic close-up of translucent dark glass fiber optic cables pulsing with smooth flowing electric blue and soft cyan light signals inside a dark studio, shallow depth of field, realistic optical reflections, continuous slow orbital camera glide, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_ssd_flash",
+      "type": "B",
+      "bank": "broll_bank",
+      "tags": ["ssd", "storage", "usb", "扩容盘", "硬盘", "内存"],
+      "prompt": "Macro cinematic close-up of a sleek matte-black NVMe SSD and NAND flash memory modules on a dark circuit board, subtle electric blue data light tracing along gold micro-pins with occasional warm amber glint, shallow depth of field, smooth slow dolly-in camera movement, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_typec_power",
+      "type": "B",
+      "bank": "broll_bank",
+      "tags": ["typec", "cable", "charger", "快充", "氮化镓", "接口"],
+      "prompt": "Macro cinematic close-up of a matte-black braided USB-C connector and metallic pins under moody dark studio lighting, faint warm amber and cool blue rim highlights sliding along the brushed metal edges as subtle energy particles drift nearby, shallow depth of field, slow continuous orbital camera sweep, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_privacy_lens",
+      "type": "B",
+      "bank": "broll_bank",
+      "tags": ["privacy", "security", "camera", "防偷拍", "加密", "权限"],
+      "prompt": "Macro cinematic close-up of a multi-layer dark optical camera lens and frosted black glass aperture blades slowly rotating and catching a crisp cyan rim reflection in a shadowy studio, ultra-realistic glass refraction, smooth slow push-in camera movement, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_ai_context_flow",
+      "type": "B",
+      "bank": "broll_bank",
+      "tags": ["ai", "context", "agent", "workflow", "token", "大模型"],
+      "prompt": "Macro cinematic shot of translucent dark obsidian glass blocks arranged in a floating vertical matrix, glowing electric blue and soft amber light streams weaving smoothly between layers, shallow depth of field, continuous slow rising orbital camera movement, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_chip_thermal",
+      "type": "C",
+      "bank": "broll_bank",
+      "tags": ["thermal", "heat", "发热", "散热", "降频", "性能"],
+      "prompt": "Smooth continuous thermal transition as the dark silicon processor chip in the center gradually heats up from cool dim blue to glowing warm orange-red, subtle rising heat shimmer distortion in the air above the chip, steady slow macro push-in, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_battery_cold",
+      "type": "C",
+      "bank": "broll_bank",
+      "tags": ["battery", "cold", "冬天关机", "续航", "电池老化"],
+      "prompt": "Smooth cinematic macro transition as fine crystalline frost slowly creeps across a dark metallic lithium battery cell while the soft inner blue energy glow gradually dims and slows down, shallow depth of field, continuous slow orbital camera drift, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "flow_broll_oled_pixels",
+      "type": "C",
+      "bank": "broll_bank",
+      "tags": ["oled", "screen", "频闪", "护眼", "高刷屏", "display"],
+      "prompt": "Extreme macro close-up of dark smartphone OLED sub-pixel matrix smoothly shifting from even low-key illumination to subtle gliding horizontal shadow waves across the glowing micro-pixels, shallow depth of field, slow steady diagonal camera pan, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    }
+  ]
+}
