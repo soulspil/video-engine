@@ -35,6 +35,7 @@ build/
 
 # Runtime-generated asset plans
 scripts/asset_plan.json
+scripts/flow_prompts_batch.json
 
 # OS & editor files
 .DS_Store
