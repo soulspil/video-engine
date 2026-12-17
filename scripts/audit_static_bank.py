@@ -39,7 +39,7 @@ PUBLIC_DIR = VIDEO_ENGINE_DIR / "public"
 STATIC_BANK_DIR = PUBLIC_DIR / "assets" / "static_bank"
 MANIFEST_PATH = STATIC_BANK_DIR / "manifest.json"
 REJECTED_HISTORY_PATH = STATIC_BANK_DIR / "rejected_history.json"
-ALL_BANKS = ("image_bank", "broll_bank", "intro_bg")
+ALL_BANKS = ("image_bank", "broll_bank", "intro_bg", "icons_3d")
 VIDEO_BANKS = ("broll_bank", "intro_bg")
 
 
@@ -161,6 +161,65 @@ def analyze_image(
             min_edge=min_edge,
         )
     )
+    return {"ok": len(reasons) == 0, "reasons": reasons, "metrics": metrics}
+
+
+def analyze_icon(
+    icon_path: Path,
+    *,
+    min_size: int = 512,
+    min_transparent_ratio: float = 0.15,
+    max_transparent_ratio: float = 0.96,
+    min_edge: float = 1.5,
+) -> dict[str, Any]:
+    reasons: list[str] = []
+    metrics: dict[str, Any] = {}
+
+    if not icon_path.is_file():
+        return {"ok": False, "reasons": ["missing_file"], "metrics": metrics}
+    if icon_path.stat().st_size == 0:
+        return {"ok": False, "reasons": ["empty_file"], "metrics": metrics}
+
+    try:
+        with Image.open(icon_path) as raw:
+            raw.load()
+            w, h = raw.size
+            mode = raw.mode
+            rgba = raw.convert("RGBA") if "A" in mode else None
+    except Exception as exc:
+        return {"ok": False, "reasons": [f"corrupt_icon:{exc}"], "metrics": metrics}
+
+    aspect = round(w / h, 4) if h else 0.0
+    metrics["size"] = f"{w}x{h}"
+    metrics["aspect"] = aspect
+    metrics["mode"] = mode
+
+    if w < min_size or h < min_size:
+        reasons.append(f"low_res({w}x{h}<{min_size}x{min_size})")
+    if not (0.9 <= aspect <= 1.1):
+        reasons.append(f"not_square({w}x{h})")
+
+    if rgba is None:
+        reasons.append(f"no_alpha_channel(mode={mode})")
+        return {"ok": False, "reasons": reasons, "metrics": metrics}
+
+    alpha = rgba.getchannel("A")
+    hist = alpha.histogram()
+    total_px = sum(hist) or 1
+    transparent_ratio = round(sum(hist[:16]) / total_px, 3)
+    metrics["transparent_ratio"] = transparent_ratio
+
+    if transparent_ratio < min_transparent_ratio:
+        reasons.append(f"opaque_background(transparent={transparent_ratio:.1%}<{min_transparent_ratio:.0%})")
+    if transparent_ratio > max_transparent_ratio:
+        reasons.append(f"mostly_empty_icon(transparent={transparent_ratio:.1%}>{max_transparent_ratio:.0%})")
+
+    sample_gray = rgba.resize((256, 256), Image.Resampling.BILINEAR).convert("L")
+    edge_mean = round(ImageStat.Stat(sample_gray.filter(ImageFilter.FIND_EDGES)).mean[0], 1)
+    metrics["edge_mean"] = edge_mean
+    if edge_mean < min_edge:
+        reasons.append(f"too_blurry_or_empty(edge={edge_mean}<{min_edge})")
+
     return {"ok": len(reasons) == 0, "reasons": reasons, "metrics": metrics}
 
 
@@ -359,6 +418,8 @@ def audit_bank(
                 min_std=args.video_min_std,
                 min_edge=args.video_min_edge,
             )
+        elif bank == "icons_3d":
+            res = analyze_icon(full_path)
         else:
             res = analyze_image(
                 full_path,
@@ -487,8 +548,8 @@ def main() -> int:
     parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH, help="Path to static_bank/manifest.json")
     parser.add_argument(
         "--banks",
-        default="image_bank,broll_bank,intro_bg",
-        help="Comma-separated banks to audit (choices: image_bank,broll_bank,intro_bg; default: all)",
+        default="image_bank,broll_bank,intro_bg,icons_3d",
+        help="Comma-separated banks to audit (choices: image_bank,broll_bank,intro_bg,icons_3d; default: all)",
     )
     parser.add_argument("--min-width", type=int, default=720, help="Minimum width in pixels (default: 720)")
     parser.add_argument("--min-height", type=int, default=1280, help="Minimum height in pixels (default: 1280)")

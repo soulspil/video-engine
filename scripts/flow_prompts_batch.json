@@ -1,82 +1,265 @@
 {
-  "description": "Batch prompts and metadata mapping (bank + tags + prompt) for Google Flow submission and ingestion",
+  "description": "Metadata & prompt mapping for Google Flow (video) + Nano Banana (image) ingestion",
+  "updatedAt": "2026-12-17T15:57:58",
   "items": [
     {
       "id": "flow_intro_security_radar",
       "type": "A",
       "bank": "intro_bg",
-      "tags": ["security", "privacy", "scam", "warning", "alert"],
+      "tags": [
+        "security",
+        "privacy",
+        "scam",
+        "warning",
+        "alert"
+      ],
       "prompt": "Deep obsidian navy minimalist tech background, subtle volumetric cyan radar light beam slowly sweeping across the upper mid-frame with faint warm amber rim reflections near the edges, very dark uncluttered center and bottom areas for text overlay, slow steady cinematic camera push-in, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_intro_silicon_depth",
       "type": "A",
       "bank": "intro_bg",
-      "tags": ["hardware", "chip", "mechanism", "science", "tech"],
+      "tags": [
+        "hardware",
+        "chip",
+        "mechanism",
+        "science",
+        "tech"
+      ],
       "prompt": "Dark moody minimalist tech background, deep charcoal and midnight blue tones, distant out-of-focus silicon micro-grid and soft volumetric electric blue light rays slowly drifting upward from the corners, clean dark negative space across the middle and bottom third, smooth slow cinematic push-in, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_intro_amber_prism",
       "type": "A",
       "bank": "intro_bg",
-      "tags": ["ai", "tips", "pitfall", "compare", "general"],
+      "tags": [
+        "ai",
+        "tips",
+        "pitfall",
+        "compare",
+        "general"
+      ],
       "prompt": "Dark charcoal obsidian studio background, sleek dark glass geometric facets along the outer borders catching subtle drifting electric blue and warm amber rim light, soft floating bokeh dust particles, wide clean dark center area for headline overlay, slow continuous orbital camera drift, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_fiber_network",
       "type": "B",
       "bank": "broll_bank",
-      "tags": ["wifi", "router", "5g", "network", "signal", "fiber"],
+      "tags": [
+        "wifi",
+        "router",
+        "5g",
+        "network",
+        "signal",
+        "fiber"
+      ],
       "prompt": "Macro cinematic close-up of translucent dark glass fiber optic cables pulsing with smooth flowing electric blue and soft cyan light signals inside a dark studio, shallow depth of field, realistic optical reflections, continuous slow orbital camera glide, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_ssd_flash",
       "type": "B",
       "bank": "broll_bank",
-      "tags": ["ssd", "storage", "usb", "扩容盘", "硬盘", "内存"],
+      "tags": [
+        "ssd",
+        "storage",
+        "usb",
+        "扩容盘",
+        "硬盘",
+        "内存"
+      ],
       "prompt": "Macro cinematic close-up of a sleek matte-black NVMe SSD and NAND flash memory modules on a dark circuit board, subtle electric blue data light tracing along gold micro-pins with occasional warm amber glint, shallow depth of field, smooth slow dolly-in camera movement, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_typec_power",
       "type": "B",
       "bank": "broll_bank",
-      "tags": ["typec", "cable", "charger", "快充", "氮化镓", "接口"],
+      "tags": [
+        "typec",
+        "cable",
+        "charger",
+        "快充",
+        "氮化镓",
+        "接口"
+      ],
       "prompt": "Macro cinematic close-up of a matte-black braided USB-C connector and metallic pins under moody dark studio lighting, faint warm amber and cool blue rim highlights sliding along the brushed metal edges as subtle energy particles drift nearby, shallow depth of field, slow continuous orbital camera sweep, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_privacy_lens",
       "type": "B",
       "bank": "broll_bank",
-      "tags": ["privacy", "security", "camera", "防偷拍", "加密", "权限"],
+      "tags": [
+        "privacy",
+        "security",
+        "camera",
+        "防偷拍",
+        "加密",
+        "权限"
+      ],
       "prompt": "Macro cinematic close-up of a multi-layer dark optical camera lens and frosted black glass aperture blades slowly rotating and catching a crisp cyan rim reflection in a shadowy studio, ultra-realistic glass refraction, smooth slow push-in camera movement, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_ai_context_flow",
       "type": "B",
       "bank": "broll_bank",
-      "tags": ["ai", "context", "agent", "workflow", "token", "大模型"],
+      "tags": [
+        "ai",
+        "context",
+        "agent",
+        "workflow",
+        "token",
+        "大模型"
+      ],
       "prompt": "Macro cinematic shot of translucent dark obsidian glass blocks arranged in a floating vertical matrix, glowing electric blue and soft amber light streams weaving smoothly between layers, shallow depth of field, continuous slow rising orbital camera movement, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_chip_thermal",
       "type": "C",
       "bank": "broll_bank",
-      "tags": ["thermal", "heat", "发热", "散热", "降频", "性能"],
+      "tags": [
+        "thermal",
+        "heat",
+        "发热",
+        "散热",
+        "降频",
+        "性能"
+      ],
       "prompt": "Smooth continuous thermal transition as the dark silicon processor chip in the center gradually heats up from cool dim blue to glowing warm orange-red, subtle rising heat shimmer distortion in the air above the chip, steady slow macro push-in, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_battery_cold",
       "type": "C",
       "bank": "broll_bank",
-      "tags": ["battery", "cold", "冬天关机", "续航", "电池老化"],
+      "tags": [
+        "battery",
+        "cold",
+        "冬天关机",
+        "续航",
+        "电池老化"
+      ],
       "prompt": "Smooth cinematic macro transition as fine crystalline frost slowly creeps across a dark metallic lithium battery cell while the soft inner blue energy glow gradually dims and slows down, shallow depth of field, continuous slow orbital camera drift, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
     },
     {
       "id": "flow_broll_oled_pixels",
       "type": "C",
       "bank": "broll_bank",
-      "tags": ["oled", "screen", "频闪", "护眼", "高刷屏", "display"],
+      "tags": [
+        "oled",
+        "screen",
+        "频闪",
+        "护眼",
+        "高刷屏",
+        "display"
+      ],
       "prompt": "Extreme macro close-up of dark smartphone OLED sub-pixel matrix smoothly shifting from even low-key illumination to subtle gliding horizontal shadow waves across the glowing micro-pixels, shallow depth of field, slow steady diagonal camera pan, 9:16 vertical, 4k, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_55_ai",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "ai",
+        "合并单元格的表喂",
+        "为啥老串行"
+      ],
+      "topic": "合并单元格的表喂给 AI 为啥老串行",
+      "source_episode": "2026-12-15-1900",
+      "priority": "P1_UPCOMING_HOOK",
+      "prompt": "Conceptual visual metaphor illustrating: 合并单元格的表喂给 AI 为啥老串行. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_56_ai",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "ai",
+        "聊久了规矩全忘（",
+        "忘记初始设定与示"
+      ],
+      "topic": "聊久了规矩全忘（长对话/多轮对话后 AI 忘记初始设定与示例规范的防遗忘技巧）",
+      "source_episode": "2026-12-13-1900",
+      "priority": "P1_UPCOMING_HOOK",
+      "prompt": "Conceptual visual metaphor illustrating: 聊久了规矩全忘（长对话/多轮对话后 AI 忘记初始设定与示例规范的防遗忘技巧）. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_57_ai",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "ai",
+        "为啥越夸AI",
+        "它干活越敷衍"
+      ],
+      "topic": "为啥越夸AI，它干活越敷衍？",
+      "source_episode": "2026-12-08-1900",
+      "priority": "P1_UPCOMING_HOOK",
+      "prompt": "Conceptual visual metaphor illustrating: 为啥越夸AI，它干活越敷衍？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_58_ai",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "ai",
+        "立的规矩越多",
+        "为啥反而越容易漏"
+      ],
+      "topic": "给 AI 立的规矩越多，为啥反而越容易漏？",
+      "source_episode": "2026-12-05-1900",
+      "priority": "P1_UPCOMING_HOOK",
+      "prompt": "Conceptual visual metaphor illustrating: 给 AI 立的规矩越多，为啥反而越容易漏？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_59_topic_59",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "手机还有电冬天怎"
+      ],
+      "topic": "手机还有电冬天怎么老关机？",
+      "source_episode": "2026-12-04-0945",
+      "priority": "P1_UPCOMING_HOOK",
+      "prompt": "Conceptual visual metaphor illustrating: 手机还有电冬天怎么老关机？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_60_topic_60",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "马赛克",
+        "security",
+        "照片打马赛克真能"
+      ],
+      "topic": "照片打马赛克真能涂严实吗？",
+      "source_episode": "2026-12-02-0945",
+      "priority": "P1_UPCOMING_HOOK",
+      "prompt": "Conceptual visual metaphor illustrating: 照片打马赛克真能涂严实吗？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_61_ai",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "ai",
+        "为啥你故意给错前",
+        "AI居然顺着猛夸"
+      ],
+      "topic": "为啥你故意给错前提，AI居然顺着猛夸你？",
+      "source_episode": "2026-11-30-1900",
+      "priority": "P1_UPCOMING_HOOK",
+      "prompt": "Conceptual visual metaphor illustrating: 为啥你故意给错前提，AI居然顺着猛夸你？. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+    },
+    {
+      "id": "vimg_62_ai",
+      "type": "IMG",
+      "bank": "image_bank",
+      "tags": [
+        "AI语音",
+        "人工智能"
+      ],
+      "topic": "对着AI叹气说反话它咋老当真？以前先转成字，语气全被删光了",
+      "source_episode": "2026-12-14-1900",
+      "priority": "P2_EPISODE_GAP",
+      "prompt": "Conceptual visual metaphor illustrating: 对着AI叹气说反话它咋老当真？以前先转成字，语气全被删光了. Minimalist dark-charcoal obsidian studio aesthetic (#1C1F26 background), sleek 3D isometric / macro hardware & glass-morphism tech visualization, subtle electric blue (#3B82F6) and warm amber (#FFD60A) rim lighting, vertical 9:16 composition, generous dark negative space in top 22% and bottom 20% for titles and subtitles, ultra-crisp, zero text, zero letters, zero watermarks, 9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
     }
   ]
 }
