@@ -111,6 +111,27 @@ BGM_STYLE_MAP: dict[str, Path | None] = {
     "none": None,
 }
 
+UPBEAT_BGM_STYLES = {
+    "upbeat_tech",
+    "upbeat",
+    "synthwave",
+    "cyberpunk",
+    "tech_house",
+    "glitch_beat",
+    "energetic",
+}
+UPBEAT_BGM_KEYWORDS = (
+    "upbeat",
+    "synthwave",
+    "cyberpunk",
+    "tech_house",
+    "glitch",
+    "energetic",
+    "bpm",
+    "drive",
+    "pulse",
+)
+
 SFX_ALIAS_MAP: dict[str, str] = {
     "soft_whoosh": "whoosh",
     "whoosh": "soft_whoosh",
@@ -512,6 +533,18 @@ def _resolve_bgm_from_audio_config(
     style = str(audio_cfg.get("bgmStyle") or "").strip().lower()
     if style in BGM_STYLE_MAP:
         return BGM_STYLE_MAP[style]
+    if style in UPBEAT_BGM_STYLES and BGM_CHOICES_DIR.is_dir():
+        mp3s = sorted(BGM_CHOICES_DIR.glob("*.mp3"))
+        for mp3 in mp3s:
+            if style in mp3.stem.lower():
+                return mp3
+        for mp3 in mp3s:
+            stem_l = mp3.stem.lower()
+            if any(kw in stem_l for kw in UPBEAT_BGM_KEYWORDS):
+                return mp3
+        chill_fallback = BGM_CHOICES_DIR / "01_Chill_Beat_Tech_CC0.mp3"
+        if chill_fallback.is_file():
+            return chill_fallback
     if style and BGM_CHOICES_DIR.is_dir():
         for mp3 in sorted(BGM_CHOICES_DIR.glob("*.mp3")):
             if style in mp3.stem.lower():
@@ -1513,6 +1546,159 @@ def _split_global_words_to_scenes(
             }
         )
     return per_scene
+
+
+def _evaluate_low_confidence_mlx_scenes(
+    raw_scene_records: list[dict[str, Any]],
+    per_scene_boundaries: dict[int, list[dict[str, Any]]],
+    min_avg_prob: float = 0.55,
+    max_zero_ratio: float = 0.35,
+) -> list[dict[str, Any]]:
+    """Identify MLX-cloned scenes whose Whisper alignment confidence is low (slurring/swallowed syllables)."""
+    flagged: list[dict[str, Any]] = []
+    for s_idx, rec in enumerate(raw_scene_records):
+        if rec.get("used_backend") != "mlx_clone":
+            continue
+        bounds = per_scene_boundaries.get(s_idx) or []
+        probs = [float(b["probability"]) for b in bounds if b.get("probability") is not None]
+        if len(probs) < 3:
+            continue
+        avg_prob = sum(probs) / len(probs)
+        low_ratio = sum(1 for p in probs if p < 0.25) / len(probs)
+        if avg_prob < min_avg_prob or low_ratio > max_zero_ratio:
+            flagged.append(
+                {
+                    "idx": s_idx,
+                    "scene_id": rec["ps"]["scene_id"],
+                    "avg_prob": round(avg_prob, 3),
+                    "low_ratio": round(low_ratio, 3),
+                    "word_count": len(probs),
+                }
+            )
+    return flagged
+
+
+def _retry_low_confidence_mlx_scenes(
+    flagged_scenes: list[dict[str, Any]],
+    raw_scene_records: list[dict[str, Any]],
+    cache_path: Path,
+    tmp_dir: Path,
+    ref_audio_path: str | Path | None = None,
+    ref_text_path: str | Path | None = None,
+    mlx_speed: float = DEFAULT_MLX_SPEED,
+    mlx_atempo: float = DEFAULT_MLX_ATEMPO,
+    retry_steps: int = 32,
+) -> list[dict[str, Any]]:
+    """Re-synthesize only low-confidence MLX scenes once with higher diffusion steps & fresh seed."""
+    if not flagged_scenes:
+        return []
+    ref_info = _resolve_voice_ref(ref_audio_path, ref_text_path)
+    if ref_info is None:
+        return []
+    ref_wav, ref_text, ref_hash = ref_info
+
+    retry_items: list[dict[str, Any]] = []
+    for f_item in flagged_scenes:
+        s_idx = int(f_item["idx"])
+        rec = raw_scene_records[s_idx]
+        ps = rec["ps"]
+        hkey = rec["hash_key"]
+        mp3_cache = cache_path / f"{hkey}.mp3"
+        retry_items.append(
+            {
+                "idx": s_idx,
+                "scene_id": ps["scene_id"],
+                "text": sanitize_tts_text(ps["tts_text"]),
+                "out_mp3": str(mp3_cache),
+                "steps": retry_steps,
+                "seed": 42 + s_idx,
+                "reason": f_item,
+            }
+        )
+
+    manifest_path = tmp_dir / "mlx_tts_retry_manifest.json"
+    out_json_path = tmp_dir / "mlx_tts_retry_result.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "ref_audio": str(ref_wav),
+                "ref_text": ref_text,
+                "speed": mlx_speed,
+                "atempo": mlx_atempo,
+                "steps": retry_steps,
+                "items": [
+                    {
+                        "scene_id": it["scene_id"],
+                        "text": it["text"],
+                        "out_mp3": it["out_mp3"],
+                        "steps": it["steps"],
+                        "seed": it["seed"],
+                    }
+                    for it in retry_items
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    print(
+        f"[MLX RETRY]     re-synthesizing {len(retry_items)} low-confidence scene(s) with steps={retry_steps}: "
+        f"{[it['scene_id'] for it in retry_items]}"
+    )
+    try:
+        proc = subprocess.run(
+            [
+                str(DEFAULT_MLX_PYTHON),
+                str(DEFAULT_MLX_WORKER),
+                "batch-tts",
+                "--manifest",
+                str(manifest_path),
+                "--out-json",
+                str(out_json_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if proc.returncode != 0 or not out_json_path.is_file():
+            err_tail = (proc.stderr or proc.stdout or "").strip()[-300:]
+            print(f"[WARN] MLX low-confidence retry failed ({err_tail}); keeping initial synthesis.", file=sys.stderr)
+            return []
+    except Exception as exc:  # noqa: BLE001
+        print(f"[WARN] MLX low-confidence retry exception ({exc}); keeping initial synthesis.", file=sys.stderr)
+        return []
+
+    retried: list[dict[str, Any]] = []
+    for it in retry_items:
+        s_idx = it["idx"]
+        rec = raw_scene_records[s_idx]
+        mp3_p = Path(it["out_mp3"])
+        if not mp3_p.is_file() or mp3_p.stat().st_size == 0:
+            continue
+        raw_wav = rec.get("raw_wav")
+        if isinstance(raw_wav, Path):
+            rec["raw_frames"] = _decode_audio_to_wav(mp3_p, raw_wav)
+        json_p = cache_path / f"{rec['hash_key']}.json"
+        if json_p.is_file():
+            try:
+                meta = json.loads(json_p.read_text(encoding="utf-8"))
+                meta["retried_steps"] = retry_steps
+                meta["retried_seed"] = it["seed"]
+                meta["ref_hash"] = ref_hash
+                json_p.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            except (OSError, json.JSONDecodeError):
+                pass
+        retried.append(
+            {
+                "idx": s_idx,
+                "scene_id": it["scene_id"],
+                "steps": retry_steps,
+                "seed": it["seed"],
+                "before": it["reason"],
+            }
+        )
+    return retried
 
 
 def _rescale_fallback_boundaries(
@@ -3142,6 +3328,7 @@ def process_storyboard(
             raw_scene_records.append(
                 {
                     "ps": ps,
+                    "raw_wav": scene_wav,
                     "raw_frames": _raw_frames,
                     "hash_key": hash_key,
                     "cached": cached,
@@ -3155,116 +3342,178 @@ def process_storyboard(
         # Step 3a: silero-vad silence compression + 15ms afade on each scene clip
         vad_results, vad_elapsed = _run_silero_vad_trim_batch(vad_specs, tmp_dir)
         mlx_stats["vad_elapsed_sec"] = vad_elapsed
+        voice_track_path = resolved_out_dir / "voice_track.wav"
 
-        cur_frames = intro_frames
-        pcm_segments: list[bytes] = (
-            [b"\x00" * (intro_frames * CHANNELS * SAMPLE_WIDTH)] if intro_frames > 0 else []
-        )
-        scene_windows: list[dict[str, Any]] = []
-        pre_norm_scene_wavs: list[tuple[Path, Path, str]] = []
+        def _assemble_loudnorm_and_align(vad_items: list[dict[str, Any]]) -> tuple[int, list[dict[str, Any]], dict[str, Any], list[tuple[Path, str]], dict[str, Any], list[dict[str, Any]], dict[int, list[dict[str, Any]]]]:
+            loc_cur_frames = intro_frames
+            loc_pcm: list[bytes] = (
+                [b"\x00" * (intro_frames * CHANNELS * SAMPLE_WIDTH)] if intro_frames > 0 else []
+            )
+            loc_windows: list[dict[str, Any]] = []
+            loc_pre_norm: list[tuple[Path, Path, str]] = []
 
-        for s_idx, rec in enumerate(raw_scene_records):
-            ps = rec["ps"]
-            scene_frames = _apply_edge_afade_wav(rec["vad_wav"], rec["faded_wav"], fade_ms=15.0)
-            with wave.open(str(rec["faded_wav"]), "rb") as wf:
-                scene_pcm = wf.readframes(scene_frames)
+            for s_idx, rec in enumerate(raw_scene_records):
+                ps = rec["ps"]
+                scene_frames = _apply_edge_afade_wav(rec["vad_wav"], rec["faded_wav"], fade_ms=15.0)
+                with wave.open(str(rec["faded_wav"]), "rb") as wf:
+                    scene_pcm = wf.readframes(scene_frames)
 
-            pause_before_ms = ps["pause_before_ms"]
-            pause_after_ms = ps["pause_after_ms"]
-            pause_before_samples = max(0, round(pause_before_ms * SAMPLE_RATE / 1000.0))
-            pause_before_pcm = b"\x00" * (pause_before_samples * CHANNELS * SAMPLE_WIDTH)
-            pause_frames = max(0, round(pause_after_ms * SAMPLE_RATE / 1000.0))
-            min_buffer_samples = round(MIN_SCENE_TAIL_BUFFER_MS * SAMPLE_RATE / 1000.0)
-            if pause_before_samples + pause_frames < min_buffer_samples:
-                pause_frames = min_buffer_samples - pause_before_samples
-                pause_after_ms = round(pause_frames * 1000.0 / SAMPLE_RATE)
-                ps["pause_after_ms"] = pause_after_ms
-            pause_pcm = b"\x00" * (pause_frames * CHANNELS * SAMPLE_WIDTH)
-            if pause_before_samples > 0:
-                pcm_segments.append(pause_before_pcm)
-            pcm_segments.append(scene_pcm)
-            if pause_frames > 0:
-                pcm_segments.append(pause_pcm)
+                pause_before_ms = ps["pause_before_ms"]
+                pause_after_ms = ps["pause_after_ms"]
+                pause_before_samples = max(0, round(pause_before_ms * SAMPLE_RATE / 1000.0))
+                pause_before_pcm = b"\x00" * (pause_before_samples * CHANNELS * SAMPLE_WIDTH)
+                pause_frames = max(0, round(pause_after_ms * SAMPLE_RATE / 1000.0))
+                min_buffer_samples = round(MIN_SCENE_TAIL_BUFFER_MS * SAMPLE_RATE / 1000.0)
+                if pause_before_samples + pause_frames < min_buffer_samples:
+                    pause_frames = min_buffer_samples - pause_before_samples
+                    pause_after_ms = round(pause_frames * 1000.0 / SAMPLE_RATE)
+                    ps["pause_after_ms"] = pause_after_ms
+                pause_pcm = b"\x00" * (pause_frames * CHANNELS * SAMPLE_WIDTH)
+                if pause_before_samples > 0:
+                    loc_pcm.append(pause_before_pcm)
+                loc_pcm.append(scene_pcm)
+                if pause_frames > 0:
+                    loc_pcm.append(pause_pcm)
 
-            scene_pre_norm = tmp_dir / f"scene_prenorm_{s_idx:03d}.wav"
-            with wave.open(str(scene_pre_norm), "wb") as wf:
+                scene_pre_norm = tmp_dir / f"scene_prenorm_{s_idx:03d}.wav"
+                with wave.open(str(scene_pre_norm), "wb") as wf:
+                    wf.setnchannels(CHANNELS)
+                    wf.setsampwidth(SAMPLE_WIDTH)
+                    wf.setframerate(SAMPLE_RATE)
+                    if pause_before_samples > 0:
+                        wf.writeframes(pause_before_pcm)
+                    wf.writeframes(scene_pcm)
+                    if pause_frames > 0:
+                        wf.writeframes(pause_pcm)
+
+                scene_out_wav = audio_out_dir / f"{ps['safe_scene_stem']}.wav"
+                loc_pre_norm.append((scene_pre_norm, scene_out_wav, f"{ps['safe_scene_stem']}.wav"))
+
+                total_scene_frames = pause_before_samples + scene_frames + pause_frames
+                scene_start_ms = round(loc_cur_frames * 1000.0 / SAMPLE_RATE)
+                speech_offset_ms = round(pause_before_samples * 1000.0 / SAMPLE_RATE)
+                speech_audio_ms = scene_frames * 1000.0 / SAMPLE_RATE
+                speech_duration_ms = round(speech_audio_ms)
+                duration_ms = round(total_scene_frames * 1000.0 / SAMPLE_RATE)
+                scene_audio_end_ms = round((loc_cur_frames + pause_before_samples + scene_frames) * 1000.0 / SAMPLE_RATE)
+                scene_end_ms = round((loc_cur_frames + total_scene_frames) * 1000.0 / SAMPLE_RATE)
+
+                loc_windows.append(
+                    {
+                        "scene_id": ps["scene_id"],
+                        "scene_start_ms": scene_start_ms,
+                        "speech_offset_ms": speech_offset_ms,
+                        "speech_global_start_ms": scene_start_ms + speech_offset_ms,
+                        "speech_global_end_ms": scene_audio_end_ms,
+                        "speech_audio_ms": speech_audio_ms,
+                        "speech_duration_ms": speech_duration_ms,
+                        "duration_ms": duration_ms,
+                        "scene_audio_end_ms": scene_audio_end_ms,
+                        "scene_end_ms": scene_end_ms,
+                        "vad_stats": vad_items[s_idx] if s_idx < len(vad_items) else {},
+                    }
+                )
+                loc_cur_frames += total_scene_frames
+
+            raw_voice_track = tmp_dir / "voice_track_raw.wav"
+            with wave.open(str(raw_voice_track), "wb") as wf:
                 wf.setnchannels(CHANNELS)
                 wf.setsampwidth(SAMPLE_WIDTH)
                 wf.setframerate(SAMPLE_RATE)
-                if pause_before_samples > 0:
-                    wf.writeframes(pause_before_pcm)
-                wf.writeframes(scene_pcm)
-                if pause_frames > 0:
-                    wf.writeframes(pause_pcm)
+                for seg in loc_pcm:
+                    wf.writeframes(seg)
 
-            scene_out_wav = audio_out_dir / f"{ps['safe_scene_stem']}.wav"
-            pre_norm_scene_wavs.append((scene_pre_norm, scene_out_wav, f"{ps['safe_scene_stem']}.wav"))
+            loc_loudness = _loudnorm_wav_two_pass(raw_voice_track, voice_track_path, target_lufs=VOICE_TARGET_LUFS)
+            gain_db = float(loc_loudness.get("gain_db") or 0.0)
+            loc_per_scene_wavs: list[tuple[Path, str]] = []
+            for src_p, dst_p, wav_name in loc_pre_norm:
+                _apply_volume_db_wav(src_p, dst_p, gain_db)
+                loc_per_scene_wavs.append((dst_p, wav_name))
 
-            total_scene_frames = pause_before_samples + scene_frames + pause_frames
-            scene_start_ms = round(cur_frames * 1000.0 / SAMPLE_RATE)
-            speech_offset_ms = round(pause_before_samples * 1000.0 / SAMPLE_RATE)
-            speech_audio_ms = scene_frames * 1000.0 / SAMPLE_RATE
-            speech_duration_ms = round(speech_audio_ms)
-            duration_ms = round(total_scene_frames * 1000.0 / SAMPLE_RATE)
-            scene_audio_end_ms = round((cur_frames + pause_before_samples + scene_frames) * 1000.0 / SAMPLE_RATE)
-            scene_end_ms = round((cur_frames + total_scene_frames) * 1000.0 / SAMPLE_RATE)
-
-            scene_windows.append(
-                {
-                    "scene_id": ps["scene_id"],
-                    "scene_start_ms": scene_start_ms,
-                    "speech_offset_ms": speech_offset_ms,
-                    "speech_global_start_ms": scene_start_ms + speech_offset_ms,
-                    "speech_global_end_ms": scene_audio_end_ms,
-                    "speech_audio_ms": speech_audio_ms,
-                    "speech_duration_ms": speech_duration_ms,
-                    "duration_ms": duration_ms,
-                    "scene_audio_end_ms": scene_audio_end_ms,
-                    "scene_end_ms": scene_end_ms,
-                    "vad_stats": vad_results[s_idx] if s_idx < len(vad_results) else {},
-                }
+            scene_align_segments: list[dict[str, Any]] = []
+            scene_align_texts: list[str] = []
+            for s_idx, rec in enumerate(raw_scene_records):
+                st_txt = protect_tts_phrases(normalize_zh_numbers_for_tts(rec["ps"]["display_text"])).strip()
+                if not st_txt:
+                    continue
+                scene_align_texts.append(st_txt)
+                win = loc_windows[s_idx]
+                scene_align_segments.append(
+                    {
+                        "scene_id": rec["ps"]["scene_id"],
+                        "text": st_txt,
+                        "speech_global_start_ms": win["speech_global_start_ms"],
+                        "speech_global_end_ms": win["speech_global_end_ms"],
+                    }
+                )
+            full_align_text = " ".join(scene_align_texts)
+            loc_align_res = _run_stable_ts_align(voice_track_path, full_align_text, tmp_dir, scene_segments=scene_align_segments)
+            loc_global_words = list(loc_align_res.get("words") or [])
+            loc_per_scene_bounds = _split_global_words_to_scenes(loc_global_words, loc_windows)
+            return (
+                loc_cur_frames,
+                loc_windows,
+                loc_loudness,
+                loc_per_scene_wavs,
+                loc_align_res,
+                loc_global_words,
+                loc_per_scene_bounds,
             )
-            cur_frames += total_scene_frames
 
-        # Step 3b: Assemble raw voice track & loudnorm to -14 LUFS BEFORE forced alignment
-        raw_voice_track = tmp_dir / "voice_track_raw.wav"
-        with wave.open(str(raw_voice_track), "wb") as wf:
-            wf.setnchannels(CHANNELS)
-            wf.setsampwidth(SAMPLE_WIDTH)
-            wf.setframerate(SAMPLE_RATE)
-            for seg in pcm_segments:
-                wf.writeframes(seg)
-
-        voice_track_path = resolved_out_dir / "voice_track.wav"
-        voice_loudness = _loudnorm_wav_two_pass(raw_voice_track, voice_track_path, target_lufs=VOICE_TARGET_LUFS)
-        gain_db = float(voice_loudness.get("gain_db") or 0.0)
-        per_scene_wav_paths: list[tuple[Path, str]] = []
-        for src_p, dst_p, wav_name in pre_norm_scene_wavs:
-            _apply_volume_db_wav(src_p, dst_p, gain_db)
-            per_scene_wav_paths.append((dst_p, wav_name))
-
-        # Step 4: Forced alignment via stable-ts on the FINAL post-trimmed, post-loudnorm voice_track.wav
-        scene_align_segments: list[dict[str, Any]] = []
-        scene_align_texts: list[str] = []
-        for s_idx, rec in enumerate(raw_scene_records):
-            st_txt = protect_tts_phrases(normalize_zh_numbers_for_tts(rec["ps"]["display_text"])).strip()
-            if not st_txt:
-                continue
-            scene_align_texts.append(st_txt)
-            win = scene_windows[s_idx]
-            scene_align_segments.append(
-                {
-                    "scene_id": rec["ps"]["scene_id"],
-                    "text": st_txt,
-                    "speech_global_start_ms": win["speech_global_start_ms"],
-                    "speech_global_end_ms": win["speech_global_end_ms"],
-                }
-            )
-        full_align_text = " ".join(scene_align_texts)
-        align_res = _run_stable_ts_align(voice_track_path, full_align_text, tmp_dir, scene_segments=scene_align_segments)
+        (
+            cur_frames,
+            scene_windows,
+            voice_loudness,
+            per_scene_wav_paths,
+            align_res,
+            global_words,
+            per_scene_boundaries,
+        ) = _assemble_loudnorm_and_align(vad_results)
         mlx_stats["align_elapsed_sec"] = align_res.get("elapsed_sec", 0.0)
-        global_words = list(align_res.get("words") or [])
-        per_scene_boundaries = _split_global_words_to_scenes(global_words, scene_windows)
+
+        # Step 4b: Whisper-confidence self-healing retry for slurred MLX-cloned scenes (single pass)
+        if os.environ.get("AUDIO_WHISPER_RETRY", "1") != "0" and "mlx_clone" in backends_used:
+            flagged_mlx = _evaluate_low_confidence_mlx_scenes(raw_scene_records, per_scene_boundaries)
+            if flagged_mlx:
+                retried_info = _retry_low_confidence_mlx_scenes(
+                    flagged_scenes=flagged_mlx,
+                    raw_scene_records=raw_scene_records,
+                    cache_path=cache_path,
+                    tmp_dir=tmp_dir,
+                    ref_audio_path=ref_audio_path,
+                    ref_text_path=ref_text_path,
+                    mlx_speed=mlx_speed,
+                    mlx_atempo=mlx_atempo,
+                    retry_steps=32,
+                )
+                if retried_info:
+                    retry_vad_specs = [
+                        (
+                            raw_scene_records[it["idx"]]["ps"]["scene_id"],
+                            raw_scene_records[it["idx"]]["raw_wav"],
+                            raw_scene_records[it["idx"]]["vad_wav"],
+                        )
+                        for it in retried_info
+                    ]
+                    retry_vad_res, retry_vad_elapsed = _run_silero_vad_trim_batch(retry_vad_specs, tmp_dir)
+                    mlx_stats["vad_elapsed_sec"] = round(float(mlx_stats.get("vad_elapsed_sec") or 0.0) + retry_vad_elapsed, 3)
+                    for r_i, it in enumerate(retried_info):
+                        if r_i < len(retry_vad_res) and it["idx"] < len(vad_results):
+                            vad_results[it["idx"]] = retry_vad_res[r_i]
+                    (
+                        cur_frames,
+                        scene_windows,
+                        voice_loudness,
+                        per_scene_wav_paths,
+                        align_res,
+                        global_words,
+                        per_scene_boundaries,
+                    ) = _assemble_loudnorm_and_align(vad_results)
+                    mlx_stats["align_elapsed_sec"] = round(
+                        float(mlx_stats.get("align_elapsed_sec") or 0.0) + float(align_res.get("elapsed_sec") or 0.0),
+                        3,
+                    )
+                    mlx_stats["retried_scenes"] = retried_info
 
         scene_metas: list[dict[str, Any]] = []
         all_lines_flat: list[dict[str, Any]] = []

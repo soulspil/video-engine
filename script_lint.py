@@ -153,6 +153,14 @@ BIO_MISCONCEPTION_RE = re.compile(
 ENDING_BINARY_CHOICE_RE = re.compile(
     r"(是.{1,15}还是.{1,15}|你会.{1,15}还是.{1,15})"
 )
+# Farewell / wrap-up clichés that trigger premature swipe-away
+ENDING_CLICHE_FAREWELL_RE = re.compile(
+    r"(下期见|下期拆给你看|顺便留个坑|关注不迷路|点赞收藏关注|总结如下|速记清单|我们下期再见)"
+)
+# Mid-roll re-hook / twist cue expected around 15-20s in longer scripts
+MID_REHOOK_CUE_RE = re.compile(
+    r"(但是|但其实|不过|更狠的是|最致命|关键在于|其实|90%|别急|真正|反转|真相是|坑的是|问题在于|离谱的是)"
+)
 
 # Visual type extraction from storyboard cues ([画面意图: ...] or legacy [画面需求: ...])
 CUE_TAG_RE = re.compile(r"\[画面(?:意图|需求)")
@@ -853,6 +861,16 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
         warnings.append(
             "结尾互动检测到「A 还是 B」二选一句式，建议优先轮换使用「吐槽接龙型」或「下期埋钩型」以提升真实评论率。"
         )
+    if sentences and ENDING_CLICHE_FAREWELL_RE.search(sentences[-1]):
+        warnings.append(
+            "结尾检测到「总结/下期见/关注」类告别词，极易触发观众提前滑走；建议快刀收尾，用一句反问或强结论直接结束。"
+        )
+    if no_punct_chars >= 170 and len(sentences) >= 4:
+        mid_body = "".join(sentences[1:-1])
+        if not MID_REHOOK_CUE_RE.search(mid_body):
+            warnings.append(
+                "中段（约 15–20s）缺少二次留存反转词（如『但是/更狠的是/关键在于/真相是』），建议在中段埋入一个反常识转折拉回注意力。"
+            )
     for pat, reason in AI_SLOP_ERRORS:
         for m in re.finditer(pat, joined_flat):
             errors.append(f"AI 禁用套话 [{reason}]：命中 `{m.group(0)}`")

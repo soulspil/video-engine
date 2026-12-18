@@ -9,10 +9,10 @@ import {
 } from "remotion";
 import { noise2D } from "@remotion/noise";
 import {
-  AMBIENT_MOOD_PALETTES,
   COLORS,
   EASE_OUT_CUBIC,
-  GRID_DOT_DEFAULT_OPACITY,
+  THEME_PRESETS,
+  type ThemePresetId,
 } from "../theme";
 
 export type AmbientMood = "normal" | "warning" | "insight";
@@ -28,12 +28,14 @@ export interface AmbientGridBgProps {
   moodTransitionFrames?: number;
   /** 点阵/网格单元尺寸 (px)，默认 48 */
   gridSize?: number;
-  /** 点阵与网格线不透明度，默认 0.06 */
+  /** 点阵与网格线不透明度，默认跟随 themePreset */
   gridOpacity?: number;
   /** 漂移速度倍率，默认 1 */
   speed?: number;
   /** 确定性随机种子 */
   seed?: string;
+  /** 视频视觉主题预设，默认 cyber_real */
+  themePreset?: ThemePresetId;
   children?: React.ReactNode;
 }
 
@@ -47,9 +49,10 @@ export const AmbientGridBg: React.FC<AmbientGridBgProps> = ({
   moodTransitionStartFrame = 0,
   moodTransitionFrames = 18,
   gridSize = 48,
-  gridOpacity = GRID_DOT_DEFAULT_OPACITY,
+  gridOpacity,
   speed = 1,
   seed = "tech-watchtower-bento",
+  themePreset = "cyber_real",
   children,
 }) => {
   const frame = useCurrentFrame();
@@ -57,10 +60,17 @@ export const AmbientGridBg: React.FC<AmbientGridBgProps> = ({
 
   const t = (frame / fps) * 0.14 * speed;
 
-  const safeMood: AmbientMood = mood in AMBIENT_MOOD_PALETTES ? mood : "normal";
+  const preset =
+    themePreset && themePreset in THEME_PRESETS
+      ? THEME_PRESETS[themePreset]
+      : THEME_PRESETS.cyber_real;
+  const palettes = preset.moods;
+  const resolvedGridOpacity = gridOpacity ?? preset.dotOpacity;
+
+  const safeMood: AmbientMood = mood in palettes ? mood : "normal";
   const rawFromMood = prevMood ?? safeMood;
   const fromMood: AmbientMood =
-    rawFromMood in AMBIENT_MOOD_PALETTES ? rawFromMood : safeMood;
+    rawFromMood in palettes ? rawFromMood : safeMood;
   const moodProgress =
     fromMood === safeMood
       ? 1
@@ -81,26 +91,17 @@ export const AmbientGridBg: React.FC<AmbientGridBgProps> = ({
   const primaryColor = interpolateColors(
     moodProgress,
     [0, 1],
-    [
-      AMBIENT_MOOD_PALETTES[fromMood].primaryGlow,
-      AMBIENT_MOOD_PALETTES[safeMood].primaryGlow,
-    ]
+    [palettes[fromMood].primaryGlow, palettes[safeMood].primaryGlow]
   );
   const secondaryColor = interpolateColors(
     moodProgress,
     [0, 1],
-    [
-      AMBIENT_MOOD_PALETTES[fromMood].secondaryGlow,
-      AMBIENT_MOOD_PALETTES[safeMood].secondaryGlow,
-    ]
+    [palettes[fromMood].secondaryGlow, palettes[safeMood].secondaryGlow]
   );
   const crosshairColor = interpolateColors(
     moodProgress,
     [0, 1],
-    [
-      AMBIENT_MOOD_PALETTES[fromMood].crosshairColor,
-      AMBIENT_MOOD_PALETTES[safeMood].crosshairColor,
-    ]
+    [palettes[fromMood].crosshairColor, palettes[safeMood].crosshairColor]
   );
 
   // 确定性柔和光晕漂移
@@ -134,7 +135,7 @@ export const AmbientGridBg: React.FC<AmbientGridBgProps> = ({
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: COLORS.bgPrimary,
+        backgroundColor: preset.bgPrimary || COLORS.bgPrimary,
         overflow: "hidden",
       }}
     >
@@ -144,7 +145,7 @@ export const AmbientGridBg: React.FC<AmbientGridBgProps> = ({
           position: "absolute",
           inset: 0,
           background: `radial-gradient(circle 680px at ${blob1X}% ${blob1Y}%, ${primaryColor}, transparent 72%)`,
-          opacity: 0.55,
+          opacity: preset.glowOpacityPrimary,
           pointerEvents: "none",
         }}
       />
@@ -155,12 +156,12 @@ export const AmbientGridBg: React.FC<AmbientGridBgProps> = ({
           position: "absolute",
           inset: 0,
           background: `radial-gradient(circle 620px at ${blob2X}% ${blob2Y}%, ${secondaryColor}, transparent 74%)`,
-          opacity: 0.48,
+          opacity: preset.glowOpacitySecondary,
           pointerEvents: "none",
         }}
       />
 
-      {/* 极淡 0.06 点阵质感纹理 */}
+      {/* 极淡点阵质感纹理 */}
       <svg
         width={width}
         height={height}
@@ -183,7 +184,7 @@ export const AmbientGridBg: React.FC<AmbientGridBgProps> = ({
               cx={gridSize / 2}
               cy={gridSize / 2}
               r={1.5}
-              fill={`rgba(255, 255, 255, ${gridOpacity})`}
+              fill={`rgba(${preset.dotRgb}, ${resolvedGridOpacity})`}
             />
           </pattern>
         </defs>

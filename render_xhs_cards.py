@@ -698,15 +698,253 @@ def render_article_to_xhs_cards(
     }
 
 
+def extract_storyboard_cover_meta(storyboard_path: Path) -> dict[str, Any]:
+    """Extract high-CTR 3:4 video cover metadata from storyboard-{HHMM}.json."""
+    sb_path = storyboard_path.expanduser().resolve()
+    data = json.loads(sb_path.read_text(encoding="utf-8"))
+    title = str(data.get("title") or data.get("episodeId") or sb_path.stem).strip()
+    scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+    vc = data.get("videoConfig") if isinstance(data.get("videoConfig"), dict) else {}
+    chapters = data.get("chapters") or vc.get("chapters") or []
+
+    badge = "硬核科技拆解"
+    if isinstance(chapters, list) and chapters and isinstance(chapters[0], dict) and chapters[0].get("label"):
+        badge = str(chapters[0]["label"]).strip()
+
+    subtitle = ""
+    bg_image: Path | None = None
+    if scenes and isinstance(scenes[0], dict):
+        s0 = scenes[0]
+        on_screen = s0.get("onScreenText")
+        if isinstance(on_screen, list) and on_screen:
+            subtitle = " · ".join(str(x).strip() for x in on_screen[:2] if str(x).strip())
+        if not subtitle and s0.get("narration"):
+            raw_n = re.sub(r"\{([^|{}]+)\|[^{}]+\}", r"\1", str(s0["narration"])).strip()
+            subtitle = raw_n[:34] + ("…" if len(raw_n) > 34 else "")
+        for key in ("mediaPath", "bgImage", "imagePath"):
+            cand = str(s0.get(key) or "").strip()
+            if cand:
+                p = Path(cand)
+                if not p.is_absolute():
+                    p = (sb_path.parent / p).resolve()
+                if p.is_file():
+                    bg_image = p
+                    break
+
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "badge": badge,
+        "bg_image": bg_image,
+        "default_out": sb_path.parent / "video-cover-3x4.png",
+    }
+
+
+def render_video_cover_card(
+    title: str,
+    subtitle: str,
+    badge: str,
+    out_path: Path,
+    theme: str = "dark",
+    bg_image: Path | None = None,
+) -> dict[str, Any]:
+    """Render a standalone 3:4 (1242x1656) high-CTR vertical video cover PNG."""
+    if theme not in THEMES:
+        raise ValueError(f"Unsupported theme '{theme}'. Must be one of: {', '.join(THEMES)}")
+    c = THEMES[theme]
+    out_file = out_path.expanduser().resolve()
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+
+    hero_html = ""
+    if bg_image is not None and bg_image.expanduser().is_file():
+        uri = _image_to_data_uri(bg_image.expanduser().resolve())
+        hero_html = f'<div class="vc-hero"><img src="{uri}" alt="cover" /></div>'
+    else:
+        hero_html = '<div class="vc-accent-bar"></div>'
+
+    sub_html = f'<p class="vc-sub">{html.escape(subtitle)}</p>' if subtitle.strip() else ""
+    cover_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: {CARD_VIEWPORT_W}px;
+    height: {CARD_VIEWPORT_H}px;
+    background: {c["cover_bg"]};
+    font-family: {FONT_STACK};
+    color: {c["cover_text"]};
+    -webkit-font-smoothing: antialiased;
+  }}
+  .vc-card {{
+    width: {CARD_VIEWPORT_W}px;
+    height: {CARD_VIEWPORT_H}px;
+    padding: 46px 38px 34px;
+    background: {c["cover_bg"]};
+    background-image:
+      radial-gradient(circle at 86% 12%, rgba(56, 189, 248, 0.28), transparent 46%),
+      radial-gradient(circle at 14% 86%, rgba(244, 63, 94, 0.26), transparent 44%),
+      linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+  }}
+  .vc-badge {{
+    display: inline-block;
+    background: {c["accent"]};
+    color: #FFFFFF;
+    font-size: 18px;
+    font-weight: 900;
+    padding: 8px 20px;
+    border-radius: 999px;
+    letter-spacing: 0.04em;
+    box-shadow: 0 8px 24px rgba(225, 29, 72, 0.35);
+  }}
+  .vc-title {{
+    margin-top: 24px;
+    font-size: 48px;
+    font-weight: 900;
+    line-height: 1.18;
+    letter-spacing: -0.02em;
+    color: #FFFFFF;
+    text-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+    word-break: break-word;
+  }}
+  .vc-sub {{
+    margin-top: 18px;
+    font-size: 22px;
+    line-height: 1.45;
+    color: #FACC15;
+    font-weight: 700;
+  }}
+  .vc-hero {{
+    margin-top: 22px;
+    border-radius: 20px;
+    overflow: hidden;
+    border: 2px solid rgba(255, 255, 255, 0.18);
+    height: 310px;
+    background: rgba(15, 23, 42, 0.6);
+  }}
+  .vc-hero img {{
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }}
+  .vc-accent-bar {{
+    height: 6px;
+    width: 140px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, {c["brand"]}, {c["accent"]});
+    margin-top: 24px;
+  }}
+  .vc-footer {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 16px;
+    border-top: 1.5px solid rgba(255, 255, 255, 0.16);
+    font-size: 16px;
+    font-weight: 700;
+    color: {c["cover_muted"]};
+  }}
+</style>
+</head>
+<body>
+  <section class="vc-card">
+    <div>
+      <div class="vc-badge">{html.escape(badge)}</div>
+      <h1 class="vc-title">{html.escape(title)}</h1>
+      {sub_html}
+    </div>
+    {hero_html}
+    <div class="vc-footer">
+      <span>45 秒硬核拆解 · 看完直接用</span>
+      <span>▶ 点击观看</span>
+    </div>
+  </section>
+</body>
+</html>"""
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page(
+                viewport={"width": CARD_VIEWPORT_W, "height": CARD_VIEWPORT_H},
+                device_scale_factor=CARD_DPR,
+            )
+            page.set_content(cover_html, wait_until="load")
+            page.locator(".vc-card").screenshot(path=str(out_file), type="png")
+        finally:
+            browser.close()
+
+    return {
+        "mode": "video_cover",
+        "theme": theme,
+        "title": title,
+        "subtitle": subtitle,
+        "badge": badge,
+        "out_path": str(out_file),
+        "dimensions": f"{CARD_VIEWPORT_W * CARD_DPR}x{CARD_VIEWPORT_H * CARD_DPR}",
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Render a finished Markdown article into 3:4 (1242x1656) Xiaohongshu PNG cards."
+        description="Render a Markdown article into 3:4 XHS carousel PNGs, or render a standalone 3:4 high-CTR video cover."
     )
-    parser.add_argument("--md", required=True, type=Path, help="Path to finished article-{HHMM}.md")
-    parser.add_argument("--out-dir", type=Path, default=None, help="Output directory for PNG cards")
-    parser.add_argument("--theme", choices=tuple(THEMES.keys()), default="warm", help="Card visual theme")
+    parser.add_argument("--md", type=Path, default=None, help="Path to finished article-{HHMM}.md")
+    parser.add_argument("--storyboard", type=Path, default=None, help="Path to storyboard-{HHMM}.json for 3:4 video cover")
+    parser.add_argument("--video-cover", action="store_true", help="Render standalone 3:4 (1242x1656) video cover PNG")
+    parser.add_argument("--title", type=str, default=None, help="Video cover headline override")
+    parser.add_argument("--subtitle", type=str, default=None, help="Video cover subtitle override")
+    parser.add_argument("--badge", type=str, default=None, help="Video cover top badge override")
+    parser.add_argument("--bg-image", type=Path, default=None, help="Optional hero image for video cover")
+    parser.add_argument("--out", type=Path, default=None, help="Output PNG path for --video-cover / --storyboard")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Output directory for XHS carousel PNG cards")
+    parser.add_argument("--theme", choices=tuple(THEMES.keys()), default=None, help="Visual theme (warm or dark)")
     parser.add_argument("--max-cards", type=int, default=DEFAULT_MAX_CARDS, help="Max cards to render (default: 12)")
     args = parser.parse_args()
+
+    if args.video_cover or args.storyboard is not None:
+        meta: dict[str, Any] = {
+            "title": "",
+            "subtitle": "",
+            "badge": "硬核科技拆解",
+            "bg_image": None,
+            "default_out": Path("video-cover-3x4.png"),
+        }
+        if args.storyboard is not None:
+            if not args.storyboard.expanduser().is_file():
+                print(f"ERROR: Storyboard file not found: {args.storyboard}", file=sys.stderr)
+                return 1
+            meta = extract_storyboard_cover_meta(args.storyboard)
+
+        title = (args.title or meta["title"] or "").strip()
+        if not title:
+            print("ERROR: --title or --storyboard with a title is required for video cover.", file=sys.stderr)
+            return 1
+        subtitle = args.subtitle if args.subtitle is not None else meta["subtitle"]
+        badge = args.badge or meta["badge"]
+        bg_image = args.bg_image if args.bg_image is not None else meta["bg_image"]
+        out_path = args.out or meta["default_out"]
+        res = render_video_cover_card(
+            title=title,
+            subtitle=subtitle,
+            badge=badge,
+            out_path=out_path,
+            theme=args.theme or "dark",
+            bg_image=bg_image,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if args.md is None:
+        parser.error("Provide --md for XHS carousel cards, or --storyboard / --video-cover for a 3:4 video cover.")
 
     if not args.md.expanduser().is_file():
         print(f"ERROR: Markdown file not found: {args.md}", file=sys.stderr)
@@ -715,7 +953,7 @@ def main() -> int:
     res = render_article_to_xhs_cards(
         md_path=args.md,
         out_dir=args.out_dir,
-        theme=args.theme,
+        theme=args.theme or "warm",
         max_cards=args.max_cards,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))

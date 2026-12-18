@@ -408,6 +408,7 @@ def run_batch_tts(manifest_path: Path) -> dict[str, Any]:
     speed = float(payload.get("speed") or 1.0)
     atempo = float(payload.get("atempo") or 1.00)
     steps = int(payload.get("steps") or 24)
+    default_seed = payload.get("seed")
     items = payload.get("items") or []
 
     if not ref_audio.is_file():
@@ -476,13 +477,18 @@ def run_batch_tts(manifest_path: Path) -> dict[str, Any]:
             spoken_text = normalize_zh_numbers_for_tts(text)
             gen_sec = _estimate_chinese_duration_sec(spoken_text, speed=speed, ref_cps=ref_cps)
             total_frames = int((ref_sec + gen_sec) * (TARGET_SR / 256.0))
+            item_steps = int(item.get("steps") or steps)
+            item_seed = item.get("seed", default_seed)
+            if item_seed is not None:
+                mx.random.seed(int(item_seed))
+
             prompt_tokens = convert_char_to_pinyin([f"{ref_text} {spoken_text}"])
 
             wave, _ = f5tts.sample(
                 mx.expand_dims(ref_mx, axis=0),
                 text=prompt_tokens,
                 duration=total_frames,
-                steps=steps,
+                steps=item_steps,
                 method="rk4",
                 cfg_strength=2.0,
                 sway_sampling_coef=-1.0,

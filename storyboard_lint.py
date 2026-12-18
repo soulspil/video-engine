@@ -69,6 +69,7 @@ ALLOWED_SFX = {
 ALLOWED_TRIGGERS = {"scene_start", "keyword", "scene_end"}
 ALLOWED_ASSET_TYPES = {"doc_screenshot", "ui_mockup", "svg", "none", "broll_video", "icon_3d", "image_bank"}
 ALLOWED_PLATFORM_PRESETS = {"bilingual", "zh-only", "clean"}
+ALLOWED_THEME_PRESETS = {"cyber_real", "geek_screen", "contrast_split", "editorial_light"}
 STATIC_BANK_PREFIX = "assets/static_bank/"
 STATIC_BANK_ICONS_PREFIX = "assets/static_bank/icons_3d/"
 STATIC_BANK_INTRO_PREFIX = "assets/static_bank/intro_bg/"
@@ -286,6 +287,16 @@ class Linter:
                         "$.videoConfig.platformPreset",
                         f"非法字幕预设 '{platform_preset}'，仅允许: {sorted(ALLOWED_PLATFORM_PRESETS)}（v2.1 标准纯中文硬字幕+en.srt 请设为 'zh-only'）",
                     )
+            theme_preset = vc.get("themePreset")
+            if theme_preset is not None:
+                if (
+                    not isinstance(theme_preset, str)
+                    or theme_preset not in ALLOWED_THEME_PRESETS
+                ):
+                    self.error(
+                        "$.videoConfig.themePreset",
+                        f"非法视觉主题预设 '{theme_preset}'，仅允许: {sorted(ALLOWED_THEME_PRESETS)}",
+                    )
             if "introBgPath" in vc:
                 self.error(
                     "$.videoConfig.introBgPath",
@@ -425,6 +436,8 @@ class Linter:
                     )
                 if idx == 0 and tpl not in ("HookImpact", "HeroMetric", "EvidenceCard"):
                     self.warn(f"{prefix}.visualTemplate", "第 1 幕建议使用 HookImpact / HeroMetric / EvidenceCard 制造前 3 秒钩子")
+                if idx == len(scenes) - 1 and tpl == "ActionCard":
+                    self.warn(f"{prefix}.visualTemplate", "尾幕使用 ActionCard 易出现『总结清单』滑走信号，建议改用 CompareSplit / HeroMetric / HookImpact 强结论快刀收尾")
                 prev_template = tpl
 
             narration = scene.get("narration")

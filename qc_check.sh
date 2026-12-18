@@ -51,13 +51,34 @@ else
   echo "[WARN] Could not measure cold-open 0~0.5s mean_volume"
 fi
 
+PACING_FAILS=0
+STRICT_PACING="${QC_STRICT_PACING:-0}"
+
 LRA_VAL="$(ffmpeg -v info -i "$VIDEO_PATH" -af "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json" -f null - 2>&1 | awk -F'"' '/"input_lra"/ {print $4; exit}' || true)"
 if [ -n "$LRA_VAL" ]; then
-  echo "[INFO] Audio dynamic range LRA = ${LRA_VAL} LU (viral target >= 4.0 LU)"
+  if awk -v v="$LRA_VAL" 'BEGIN { exit !(v+0 >= 4.0) }'; then
+    echo "[OK] Audio dynamic range LRA = ${LRA_VAL} LU (>= 4.0 LU)"
+  else
+    if [ "$STRICT_PACING" = "1" ]; then
+      echo "[FAIL] Audio dynamic range LRA = ${LRA_VAL} LU (< 4.0 LU, voice sounds flat)"
+      PACING_FAILS=$((PACING_FAILS + 1))
+    else
+      echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (< 4.0 LU, viral target >= 4.0 LU)"
+    fi
+  fi
 fi
 
 SCENE_CUTS="$(ffmpeg -v info -i "$VIDEO_PATH" -vf "select='gt(scene,0.25)',showinfo" -f null - 2>&1 | grep -c "pts_time:" || true)"
-echo "[INFO] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS}"
+if [ "${SCENE_CUTS:-0}" -ge 6 ]; then
+  echo "[OK] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (>= 6)"
+else
+  if [ "$STRICT_PACING" = "1" ]; then
+    echo "[FAIL] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (< 6, pacing too static)"
+    PACING_FAILS=$((PACING_FAILS + 1))
+  else
+    echo "[WARN] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (< 6, target >= 6 cuts)"
+  fi
+fi
 
 echo "=== 4. Extract Intro (0.2s), Keyframes (every 5s), 360x640 Contact Sheet & Scene Summary ==="
 rm -f "$QC_DIR"/intro_02s.jpg "$QC_DIR"/intro_05s.jpg "$QC_DIR"/frame_*.jpg "$QC_DIR"/contact_sheet.jpg "$QC_DIR"/scene_summary.txt
@@ -603,7 +624,7 @@ else
   echo "[SKIP] No voice_meta*.json or storyboard*.json found near $VIDEO_PATH (optional Step 5 skipped)."
 fi
 
-if [ "$STAGE_FREEZE_FAILS" -ne 0 ] || [ "$COLD_OPEN_FAILS" -ne 0 ] || [ "$META_EXIT" -ne 0 ]; then
-  echo "[FAIL] Overall qc_check.sh failed (STAGE_FREEZE_FAILS=$STAGE_FREEZE_FAILS, COLD_OPEN_FAILS=$COLD_OPEN_FAILS, META_EXIT=$META_EXIT)"
+if [ "$STAGE_FREEZE_FAILS" -ne 0 ] || [ "$COLD_OPEN_FAILS" -ne 0 ] || [ "$META_EXIT" -ne 0 ] || [ "$PACING_FAILS" -ne 0 ]; then
+  echo "[FAIL] Overall qc_check.sh failed (STAGE_FREEZE_FAILS=$STAGE_FREEZE_FAILS, COLD_OPEN_FAILS=$COLD_OPEN_FAILS, META_EXIT=$META_EXIT, PACING_FAILS=$PACING_FAILS)"
   exit 1
 fi

@@ -13,6 +13,8 @@ import {
   COLORS,
   FPS,
   SUBTITLE_BOTTOM_OFFSET,
+  THEME_PRESETS,
+  type ThemePresetId,
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
 } from "../theme";
@@ -201,6 +203,7 @@ export type StoryboardVideoConfig = {
   platformPreset?: SubtitlePlatformPreset;
   bgmPath?: string;
   showChapterBar?: boolean;
+  themePreset?: ThemePresetId;
   chapters?: readonly StoryboardChapterConfig[];
   heroTitle?: {
     title?: string;
@@ -1351,12 +1354,15 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
   const moodTransitionStartFrame =
     sceneTimeline[activeTimelineIdx]?.globalStartFrame ?? 0;
 
+  const activeThemePreset =
+    (videoConfig?.themePreset && THEME_PRESETS[videoConfig.themePreset]) ||
+    THEME_PRESETS.cyber_real;
   const progressAccentColor =
     activeMood === "warning"
-      ? COLORS.accentRed
+      ? activeThemePreset.accentWarning
       : activeMood === "insight"
-        ? COLORS.accentGreen
-        : COLORS.accentBlue;
+        ? activeThemePreset.accentInsight
+        : activeThemePreset.accentPrimary;
 
   // 构造 BGM 闪避区间（含转折气口前后留白）与关键重点帧数组
   const bgmCaptions: CaptionRange[] = useMemo(() => {
@@ -1613,6 +1619,7 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
         prevMood={prevMood}
         moodTransitionStartFrame={moodTransitionStartFrame}
         moodTransitionFrames={18}
+        themePreset={videoConfig?.themePreset}
       />
 
       {masterAudioSrc ? <Audio src={masterAudioSrc} /> : null}

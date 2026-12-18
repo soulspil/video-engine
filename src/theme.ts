@@ -107,6 +107,133 @@ export const AMBIENT_MOOD_PALETTES = {
 
 export const GRID_DOT_DEFAULT_OPACITY = 0.06;
 
+export type ThemePresetId =
+  | "cyber_real"
+  | "geek_screen"
+  | "contrast_split"
+  | "editorial_light";
+
+export interface ThemePresetConfig {
+  id: ThemePresetId;
+  label: string;
+  bgPrimary: string;
+  dotRgb: string;
+  dotOpacity: number;
+  glowOpacityPrimary: number;
+  glowOpacitySecondary: number;
+  accentPrimary: string;
+  accentWarning: string;
+  accentInsight: string;
+  moods: {
+    normal: { primaryGlow: string; secondaryGlow: string; crosshairColor: string };
+    warning: { primaryGlow: string; secondaryGlow: string; crosshairColor: string };
+    insight: { primaryGlow: string; secondaryGlow: string; crosshairColor: string };
+  };
+}
+
+export const THEME_PRESETS: Record<ThemePresetId, ThemePresetConfig> = {
+  cyber_real: {
+    id: "cyber_real",
+    label: "赛博纪实风（默认深炭）",
+    bgPrimary: COLORS.bgPrimary,
+    dotRgb: "255, 255, 255",
+    dotOpacity: GRID_DOT_DEFAULT_OPACITY,
+    glowOpacityPrimary: 0.55,
+    glowOpacitySecondary: 0.48,
+    accentPrimary: COLORS.accentBlue,
+    accentWarning: COLORS.accentRed,
+    accentInsight: COLORS.accentGreen,
+    moods: AMBIENT_MOOD_PALETTES,
+  },
+  geek_screen: {
+    id: "geek_screen",
+    label: "极客屏录风（午夜终端蓝）",
+    bgPrimary: "#0B1120",
+    dotRgb: "56, 189, 248",
+    dotOpacity: 0.09,
+    glowOpacityPrimary: 0.62,
+    glowOpacitySecondary: 0.52,
+    accentPrimary: "#38BDF8",
+    accentWarning: "#FB7185",
+    accentInsight: "#34D399",
+    moods: {
+      normal: {
+        primaryGlow: "rgba(56, 189, 248, 0.16)",
+        secondaryGlow: "rgba(37, 99, 235, 0.11)",
+        crosshairColor: "#38BDF8",
+      },
+      warning: {
+        primaryGlow: "rgba(251, 113, 133, 0.17)",
+        secondaryGlow: "rgba(245, 158, 11, 0.10)",
+        crosshairColor: "#FB7185",
+      },
+      insight: {
+        primaryGlow: "rgba(52, 211, 153, 0.16)",
+        secondaryGlow: "rgba(6, 182, 212, 0.10)",
+        crosshairColor: "#34D399",
+      },
+    },
+  },
+  contrast_split: {
+    id: "contrast_split",
+    label: "强对比吐槽风（高饱和暗紫红）",
+    bgPrimary: "#141218",
+    dotRgb: "244, 114, 182",
+    dotOpacity: 0.07,
+    glowOpacityPrimary: 0.65,
+    glowOpacitySecondary: 0.54,
+    accentPrimary: "#F59E0B",
+    accentWarning: "#FF4D4F",
+    accentInsight: "#A78BFA",
+    moods: {
+      normal: {
+        primaryGlow: "rgba(245, 158, 11, 0.16)",
+        secondaryGlow: "rgba(167, 139, 250, 0.11)",
+        crosshairColor: "#F59E0B",
+      },
+      warning: {
+        primaryGlow: "rgba(255, 77, 79, 0.20)",
+        secondaryGlow: "rgba(249, 115, 22, 0.12)",
+        crosshairColor: "#FF4D4F",
+      },
+      insight: {
+        primaryGlow: "rgba(167, 139, 250, 0.17)",
+        secondaryGlow: "rgba(52, 211, 153, 0.10)",
+        crosshairColor: "#A78BFA",
+      },
+    },
+  },
+  editorial_light: {
+    id: "editorial_light",
+    label: "浅杂志暖灰风（暖炭高对比）",
+    bgPrimary: "#23272F",
+    dotRgb: "253, 230, 138",
+    dotOpacity: 0.08,
+    glowOpacityPrimary: 0.50,
+    glowOpacitySecondary: 0.44,
+    accentPrimary: "#FBBF24",
+    accentWarning: "#F87171",
+    accentInsight: "#4ADE80",
+    moods: {
+      normal: {
+        primaryGlow: "rgba(251, 191, 36, 0.14)",
+        secondaryGlow: "rgba(148, 163, 184, 0.10)",
+        crosshairColor: "#FBBF24",
+      },
+      warning: {
+        primaryGlow: "rgba(248, 113, 113, 0.17)",
+        secondaryGlow: "rgba(251, 146, 60, 0.10)",
+        crosshairColor: "#F87171",
+      },
+      insight: {
+        primaryGlow: "rgba(74, 222, 128, 0.15)",
+        secondaryGlow: "rgba(251, 191, 36, 0.09)",
+        crosshairColor: "#4ADE80",
+      },
+    },
+  },
+};
+
 export const FONT_FAMILY = {
   zh: '"HarmonyOS Sans SC", "PingFang SC", "Noto Sans SC", -apple-system, sans-serif',
   en: '"Inter", "Plus Jakarta Sans", -apple-system, sans-serif',
