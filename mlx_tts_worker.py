@@ -151,6 +151,7 @@ def normalize_zh_numbers_for_tts(text: str) -> str:
 
     # Strip accidental whitespace around "/" in numeric fractions and between numbers and units
     out = re.sub(r"(\d+)\s*/\s*(\d+)", r"\1/\2", text)
+    out = re.sub(r"(?<![A-Za-z])wi[-–—]fi(?![A-Za-z])", "WiFi", out, flags=re.IGNORECASE)
     out = re.sub(
         r"(\d+(?:\.\d+)?(?:/\d+)?)\s+(秒|毫秒|分钟|小时|天|年|次|倍|个|项|步|条|帧|层|核|路|万|亿|赫兹|%|Hz|ms|fps|px|GB|MB)",
         r"\1\2",
