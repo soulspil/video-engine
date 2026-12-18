@@ -200,6 +200,7 @@ export type StoryboardVideoConfig = {
   subtitleBottomOffset?: number;
   platformPreset?: SubtitlePlatformPreset;
   bgmPath?: string;
+  showChapterBar?: boolean;
   chapters?: readonly StoryboardChapterConfig[];
   heroTitle?: {
     title?: string;
@@ -1473,11 +1474,9 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
       const tplName = getSceneComponent(scene);
       const scenePropsObj = getSceneProps(scene);
       const rawSceneBgImage =
-        index > 0 &&
         tplName !== "VisualMetaphor" &&
         tplName !== "DocZoomFocus" &&
-        tplName !== "EvidenceCard" &&
-        tplName !== "HookImpact"
+        tplName !== "EvidenceCard"
           ? scene.asset?.type === "image_bank"
             ? scene.asset.path ?? scene.asset.imagePath
             : typeof scene.asset?.imagePath === "string"
@@ -1489,7 +1488,7 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
                   : undefined
           : undefined;
       const sceneBgImageSrc =
-        rawSceneBgImage && /\.png$/i.test(rawSceneBgImage.trim())
+        rawSceneBgImage && /\.(?:png|jpe?g|webp)$/i.test(rawSceneBgImage.trim())
           ? resolveStaticBankSrc(rawSceneBgImage)
           : null;
 
@@ -1515,7 +1514,7 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
                 <ImageBankBackdrop
                   src={sceneBgImageSrc}
                   totalFrames={seqDurationInFrames}
-                  scrimOpacity={0.55}
+                  scrimOpacity={0.24}
                   panDirection={index % 2 === 0 ? 1 : -1}
                 />
               ) : null}
@@ -1708,8 +1707,9 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
         ))}
       </AbsoluteFill>
 
-      {/* Zone 1：顶部进度条 + 大号粗体主标题 (5% - 21% 全程常驻无顶空) */}
-      {resolvedChapters.length > 0 &&
+      {/* Zone 1：章节进度条默认隐藏以消除 PPT 课件感，需显式 videoConfig.showChapterBar=true 才启用 */}
+      {videoConfig?.showChapterBar === true &&
+      resolvedChapters.length > 0 &&
       (!hasIntroVisual || frame >= introFrames) ? (
         <ChapterProgressBar
           chapters={resolvedChapters}
@@ -1717,7 +1717,8 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
         />
       ) : null}
 
-      {!hasIntroVisual || frame >= introFrames ? (
+      {/* 开场 Hook 阶段隐藏顶部 Zone1Header，彻底消除首屏三重文字叠罗汉 */}
+      {!isHookWindow && (!hasIntroVisual || frame >= introFrames) ? (
         <Zone1Header
           title={resolvedZone1Title}
           subtitle={resolvedZone1Subtitle || undefined}

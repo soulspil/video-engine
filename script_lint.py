@@ -765,34 +765,30 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
     for line_no, length, line in long_lines:
         errors.append(f"第 {line_no} 行超 14 字字幕上限（{length} 字）：`{line}`")
 
-    if no_punct_chars > 240:
+    if no_punct_chars > 290:
         warnings.append(
-            f"口播总字数（去标点）{no_punct_chars} 字偏多（建议控制在 180~240 字，确保无跑题或废话注水）。"
+            f"口播总字数（去标点）{no_punct_chars} 字偏多（硬上限 ≤290 字 / ≤60 秒，请确认无跑题或废话注水）。"
         )
-    elif no_punct_chars < 145 and display_lines:
+    elif no_punct_chars < 130 and display_lines:
         warnings.append(
-            f"口播总字数（去标点）偏少（{no_punct_chars} 字），建议控制在 180~210 字黄金区间。"
+            f"口播总字数（去标点）偏少（{no_punct_chars} 字），弹性区间建议 150~240 字（轻技巧 30~42s，深度机制 42~55s）。"
         )
-    elif no_punct_chars > 215 and display_lines:
+    elif no_punct_chars > 240 and display_lines:
         warnings.append(
-            f"口播总字数（去标点）{no_punct_chars} 字，已启用 215~240 字弹性余量（日常黄金区间 180~210 字）；请确认确属复杂底层机制拆解且零废话注水。"
-        )
-    elif no_punct_chars < 175 and display_lines:
-        warnings.append(
-            f"口播总字数（去标点）{no_punct_chars} 字，略低于 180~210 字黄金区间（4.0~4.5 字/秒）。"
+            f"口播总字数（去标点）{no_punct_chars} 字，已启用 240~290 字深度机制弹性余量；请确认核心事实完整、零废话注水且总时长 ≤60 秒。"
         )
 
     if breath_pause_count == 0 and not raw_mode:
         warnings.append("缺少 [留白0.4秒...] 画面喘息点标注，建议在核心动效爆发处插入 0.4 秒呼吸留白。")
 
-    # Estimate duration at 4.55 syllables/sec (mlx_clone 4.65-4.75 net cps target) + 0.3s per breath/scene pause + 0.5s intro
+    # Estimate duration at 4.8 syllables/sec (mlx_clone atempo=1.00) + 0.28s per breath/scene pause + 0s cold-open intro
     effective_pauses = breath_pause_count if breath_pause_count > 0 else max(0, cue_count - 1)
     est_speech_s = (
-        (total_syllables / 4.55)
-        + (0.3 * effective_pauses)
+        (total_syllables / 4.8)
+        + (0.28 * effective_pauses)
         + (0.04 * max(0, len(display_lines) - 1))
     )
-    est_total_s = round(0.5 + est_speech_s + 0.35, 1) if display_lines else 0.0
+    est_total_s = round(est_speech_s + 0.35, 1) if display_lines else 0.0
     chars_per_sec = round(no_punct_chars / est_speech_s, 2) if est_speech_s > 0 else 0.0
     if est_total_s > 60.0:
         warnings.append(

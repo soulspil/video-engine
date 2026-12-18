@@ -64,9 +64,9 @@ DEFAULT_VOICE_REF_DIR = Path(
 DEFAULT_MLX_PYTHON = SCRIPT_DIR / ".venv-mlx" / "bin" / "python3"
 DEFAULT_MLX_WORKER = SCRIPT_DIR / "mlx_tts_worker.py"
 DEFAULT_MLX_SPEED = float(os.environ.get("AUDIO_MLX_SPEED") or "1.0")
-DEFAULT_MLX_ATEMPO = float(os.environ.get("AUDIO_MLX_ATEMPO") or "0.88")
-DEFAULT_MLX_STEPS = int(os.environ.get("AUDIO_MLX_STEPS") or "12")
-DEFAULT_INTRO_MS = 500
+DEFAULT_MLX_ATEMPO = float(os.environ.get("AUDIO_MLX_ATEMPO") or "1.00")
+DEFAULT_MLX_STEPS = int(os.environ.get("AUDIO_MLX_STEPS") or "24")
+DEFAULT_INTRO_MS = 0
 DEFAULT_STORYBOARD_INTRO_MS = 0
 DEFAULT_PAUSE_AFTER_MS = 300
 MIN_INTER_SCENE_PAUSE_MS = 250
@@ -87,9 +87,10 @@ DEFAULT_FPS = 30
 VOICE_TARGET_LUFS = -14.0
 VOICE_TARGET_TP = -1.5
 VOICE_TARGET_LRA = 11.0
-BGM_TARGET_LUFS = -27.0
+BGM_TARGET_LUFS = -21.5
 MAX_ZH_SUBTITLE_LINE_CHARS = 14
 REPETITIVE_TRANSITION_SFX = {"whoosh", "soft_whoosh", "swipe", "marker_highlight"}
+TRANSITION_SFX_COOLDOWN_MS = 4000.0
 
 DEFAULT_CACHE_DIR = SCRIPT_DIR / ".tts_cache"
 DEFAULT_PUBLIC_DIR = SCRIPT_DIR / "public"
@@ -119,8 +120,8 @@ SFX_ALIAS_MAP: dict[str, str] = {
     "thud": "low_thud",
 }
 
-DEFAULT_BGM_BASE_DB = -26.0
-DEFAULT_BGM_DUCK_DB = -28.0
+DEFAULT_BGM_BASE_DB = -20.0
+DEFAULT_BGM_DUCK_DB = -24.0
 DEFAULT_DUCK_ATTACK_MS = 80.0
 DEFAULT_DUCK_RELEASE_MS = 180.0
 DEFAULT_OUTRO_FADE_MS = 1500.0
@@ -2547,14 +2548,22 @@ def _build_sfx_track_wav(
     tmp_dir: Path,
     suppress_repetitive_transitions: bool = True,
 ) -> int:
-    """Mix semantic millisecond-scheduled micro-SFX onto a silent 44.1kHz stereo WAV (dropping repetitive page-turn SFX)."""
+    """Mix semantic millisecond-scheduled micro-SFX onto a silent 44.1kHz stereo WAV (with per-type cooldown on transition SFX)."""
     buf_l = array("d", [0.0]) * total_frames
     buf_r = array("d", [0.0]) * total_frames
     loaded = 0
+    last_transition_sfx_ms: dict[str, float] = {}
 
     for idx, cue in enumerate(sfx_cues):
+        cue_time_ms = float(cue.get("time_ms") if cue.get("time_ms") is not None else cue.get("offset_ms", 0))
         if suppress_repetitive_transitions and _is_repetitive_transition_sfx(cue):
-            continue
+            sfx_key = str(cue.get("type") or cue.get("sound") or "").strip().lower()
+            if sfx_key.endswith(".wav"):
+                sfx_key = sfx_key[:-4]
+            prev_ms = last_transition_sfx_ms.get(sfx_key)
+            if prev_ms is not None and (cue_time_ms - prev_ms) < TRANSITION_SFX_COOLDOWN_MS:
+                continue
+            last_transition_sfx_ms[sfx_key] = cue_time_ms
         sfx_path_str = cue.get("sfx_path")
         sfx_type = str(cue.get("type") or cue.get("sound") or "").strip()
         sfx_path = Path(sfx_path_str) if sfx_path_str else None
@@ -3719,9 +3728,9 @@ def run_self_test(
     assert clean_en("lowercase start,") == "Lowercase start"
     assert clean_en("preserve question?") == "Preserve question?"
 
-    print("=== [3/6] Inter-Scene Pause (250-350ms), Intro (500ms) & -14 LUFS Voice Verification ===")
+    print("=== [3/6] Inter-Scene Pause (250-350ms), Zero-Latency Intro (0ms) & -14 LUFS Voice Verification ===")
     sc0, sc1 = meta_pass2["scenes"][0], meta_pass2["scenes"][1]
-    assert sc0["start_ms"] == 500, f"Expected intro 500ms, got {sc0['start_ms']}"
+    assert sc0["start_ms"] == 0, f"Expected zero-latency intro 0ms, got {sc0['start_ms']}"
     gap_ms = sc1["start_ms"] - sc0["audio_end_ms"]
     assert 248 <= gap_ms <= 352, f"Expected 250-350ms gap, got {gap_ms}ms"
     v_lufs = meta_pass2["voice_loudness"].get("output_lufs")

@@ -74,6 +74,7 @@ STATIC_BANK_ICONS_PREFIX = "assets/static_bank/icons_3d/"
 STATIC_BANK_INTRO_PREFIX = "assets/static_bank/intro_bg/"
 STATIC_BANK_IMAGE_PREFIX = "assets/static_bank/image_bank/"
 MIDDLE_IMAGE_BANK_TEMPLATES = {
+    "HookImpact",
     "VisualMetaphor",
     "CompareSplit",
     "HeroMetric",
@@ -107,7 +108,7 @@ MAX_BGM_VOLUME = 0.18
 MIN_SUBTITLE_BOTTOM_OFFSET = 288
 MIN_SCRIPT_SIMILARITY = 0.85
 MIN_SUBTITLE_NARRATION_SIMILARITY = 0.85
-WARN_TOTAL_ZH_CHARS = 210
+WARN_TOTAL_ZH_CHARS = 240
 
 TRAILING_BAD_ZH = re.compile(r"[，。；：、,.:;]+$")
 TRAILING_BAD_EN = re.compile(r"[,.:;，。；：、]+$")
@@ -291,10 +292,15 @@ class Linter:
                     "非法字段 introBgPath（渲染层主字段为 introBgVideo），请改用 introBgVideo",
                 )
             intro_ms = vc.get("introMs")
-            if isinstance(intro_ms, bool) or not isinstance(intro_ms, (int, float)) or intro_ms < 300:
+            if intro_ms is not None and (isinstance(intro_ms, bool) or not isinstance(intro_ms, (int, float)) or intro_ms < 0):
                 self.error(
                     "$.videoConfig.introMs",
-                    "必须显式配置 videoConfig.introMs（推荐 500，最低 >=300）以保留片头动态缓冲，避免第 0 帧直接开口",
+                    "videoConfig.introMs 必须为非负数字（推荐 0 零延迟冷启动开口）",
+                )
+            elif isinstance(intro_ms, (int, float)) and not isinstance(intro_ms, bool) and intro_ms > 0:
+                self.warn(
+                    "$.videoConfig.introMs",
+                    f"当前 videoConfig.introMs={intro_ms} > 0，短视频冷启动推荐设为 0 以消除前 0.5 秒静音跳出风险",
                 )
             intro_bg_video = vc.get("introBgVideo")
             if (
@@ -518,15 +524,7 @@ class Linter:
                         )
                     raw_path = str(asset.get("path", "")).strip()
                     norm_path = normalize_static_bank_path(raw_path)
-                    if idx == 0 and (
-                        atype == "image_bank"
-                        or norm_path.startswith(STATIC_BANK_IMAGE_PREFIX)
-                        or bool(asset.get("imagePath"))
-                    ):
-                        self.error(
-                            f"{prefix}.asset",
-                            "严禁在片头第 1 幕 (S01) 使用 image_bank 静态配图，片头仅允许 intro_bg 动态视频或纯动效组件",
-                        )
+                    # v2.2: 允许第 1 幕 (S01 / HookImpact) 挂载 image_bank 全屏底图作为首屏强视觉锚点
                     if tpl == "DocZoomFocus":
                         if asset.get("required") is not True or not str(asset.get("path", "")).strip():
                             self.error(
@@ -626,12 +624,7 @@ class Linter:
                     img_prop_val = tprops_img_check.get(img_prop_key)
                     if img_prop_val:
                         norm_ip_bg = normalize_static_bank_path(img_prop_val)
-                        if idx == 0:
-                            self.error(
-                                f"{prefix}.templateProps.{img_prop_key}",
-                                "严禁在片头第 1 幕 (S01) 使用 image_bank 静态配图",
-                            )
-                        elif tpl not in MIDDLE_IMAGE_BANK_TEMPLATES:
+                        if tpl not in MIDDLE_IMAGE_BANK_TEMPLATES:
                             self.error(
                                 f"{prefix}.templateProps.{img_prop_key}",
                                 f"{img_prop_key} 不支持用于 {tpl} 模板",
@@ -1110,7 +1103,7 @@ class Linter:
         if zh_total > WARN_TOTAL_ZH_CHARS:
             self.warn(
                 "$.scenes",
-                f"全片口播中文约 {zh_total} 字，超过日常推荐 {WARN_TOTAL_ZH_CHARS} 字（若属复杂机制弹性余量≤240字且无注水可放行）",
+                f"全片口播中文约 {zh_total} 字，超过常规推荐 {WARN_TOTAL_ZH_CHARS} 字（深度机制拆解弹性余量 ≤290 字且总时长 ≤60s、零注水可放行）",
             )
 
         # Chapter sync check: forbid mismatched hardcoded videoConfig.chapters / root chapters

@@ -272,7 +272,9 @@ export const HookImpact: React.FC<HookImpactProps> = ({
             position: "relative",
             overflow: "hidden",
             borderRadius: 24,
-            backgroundColor: COLORS.bgSurface,
+            backgroundColor: "rgba(18, 21, 28, 0.58)",
+            backdropFilter: "blur(10px)",
+            WebkitBackdropFilter: "blur(10px)",
             border: `1px solid ${COLORS.borderSubtle}`,
             boxShadow: BENTO_CARD_SHADOW,
             padding: hasTerminalAlert ? "36px 36px" : "56px 40px",
@@ -516,7 +518,9 @@ export const HookImpact: React.FC<HookImpactProps> = ({
               className="inline-flex items-center gap-3.5 rounded-full"
               style={{
                 padding: "16px 36px",
-                backgroundColor: COLORS.bgSurface,
+                backgroundColor: "rgba(18, 21, 28, 0.72)",
+                backdropFilter: "blur(8px)",
+                WebkitBackdropFilter: "blur(8px)",
                 border: `2px solid ${badgeTone}`,
                 boxShadow: BENTO_CARD_SHADOW,
               }}

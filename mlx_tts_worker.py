@@ -118,8 +118,23 @@ _FRAC_UNIT_SPOKEN = {
 }
 
 
+TECH_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
+    (r"(?<![A-Za-z])wi[-–—]fi(?![A-Za-z])", "WiFi"),
+    (r"(?<![A-Za-z])macOS(?![A-Za-z])", "Mac OS"),
+    (r"(?<![A-Za-z])iPadOS(?![A-Za-z])", "iPad OS"),
+    (r"(?<![A-Za-z])ChatGPT(?![A-Za-z])", "Chat GPT"),
+    (r"(?<![A-Za-z])DeepSeek(?![A-Za-z])", "Deep Seek"),
+    (r"(?<![A-Za-z])GitHub(?![A-Za-z])", "Git Hub"),
+    (r"(?<![A-Za-z])YouTube(?![A-Za-z])", "You Tube"),
+    (r"(?<![A-Za-z])iCloud(?![A-Za-z])", "i Cloud"),
+    (r"(?<![A-Za-z])AirDrop(?![A-Za-z])", "Air Drop"),
+    (r"(?<![A-Za-z])Type[-–—]?C(?![A-Za-z])", "Type C"),
+    (r"(?<![A-Za-z])USB[-–—]?C(?![A-Za-z])", "USB C"),
+)
+
+
 def normalize_zh_numbers_for_tts(text: str) -> str:
-    """Convert Arabic fractions, percentages, years, decimals, and integers into spoken Chinese."""
+    """Convert Arabic fractions, percentages, years, decimals, integers, and tech terms for crisp F5-TTS articulation."""
     def _repl_frac(m: re.Match[str]) -> str:
         num_s, den_s = m.group(1), m.group(2)
         den_val = int(den_s)
@@ -151,7 +166,8 @@ def normalize_zh_numbers_for_tts(text: str) -> str:
 
     # Strip accidental whitespace around "/" in numeric fractions and between numbers and units
     out = re.sub(r"(\d+)\s*/\s*(\d+)", r"\1/\2", text)
-    out = re.sub(r"(?<![A-Za-z])wi[-–—]fi(?![A-Za-z])", "WiFi", out, flags=re.IGNORECASE)
+    for pattern, repl in TECH_PRONUNCIATION_MAP:
+        out = re.sub(pattern, repl, out, flags=re.IGNORECASE)
     out = re.sub(
         r"(\d+(?:\.\d+)?(?:/\d+)?)\s+(秒|毫秒|分钟|小时|天|年|次|倍|个|项|步|条|帧|层|核|路|万|亿|赫兹|%|Hz|ms|fps|px|GB|MB)",
         r"\1\2",
@@ -164,7 +180,10 @@ def normalize_zh_numbers_for_tts(text: str) -> str:
     out = re.sub(r"(?<![\d.])(\d{1,3})点(\d{1,3})点(\d{1,3})点(\d{1,3})(?![\d.])", _repl_ipv4, out)
     out = re.sub(r"(\d+)\.(\d+)", _repl_dec, out)
     out = re.sub(r"\d+", _repl_int, out)
-    return out
+    # Gently separate Hanzi and Latin acronyms so pinyin tokenizer does not slur boundaries
+    out = re.sub(r"([\u4e00-\u9fff])([A-Za-z])", r"\1 \2", out)
+    out = re.sub(r"([A-Za-z])([\u4e00-\u9fff])", r"\1 \2", out)
+    return re.sub(r" {2,}", " ", out)
 
 
 def _count_spoken_syllables_for_duration(text: str) -> float:
@@ -387,8 +406,8 @@ def run_batch_tts(manifest_path: Path) -> dict[str, Any]:
     ref_text = str(payload["ref_text"]).strip()
     model_name = str(payload.get("f5_model") or DEFAULT_F5_MODEL)
     speed = float(payload.get("speed") or 1.0)
-    atempo = float(payload.get("atempo") or 1.08)
-    steps = int(payload.get("steps") or 12)
+    atempo = float(payload.get("atempo") or 1.00)
+    steps = int(payload.get("steps") or 24)
     items = payload.get("items") or []
 
     if not ref_audio.is_file():

@@ -32,10 +32,32 @@ else
   echo "[OK] No main-stage static freeze >= 2.0s detected"
 fi
 
-echo "=== 3. Silence & Volume Detection ==="
+echo "=== 3. Silence, Cold-Open (0~0.5s), LRA & Scene-Cut Telemetry ==="
 ffmpeg -v info -i "$VIDEO_PATH" \
   -af "silencedetect=noise=-35dB:d=1.5,volumedetect" \
   -f null - 2>&1 | grep -E "silence_|mean_volume|max_volume" || true
+
+COLD_OPEN_FAILS=0
+COLD_OPEN_MEAN="$(ffmpeg -v info -t 0.5 -i "$VIDEO_PATH" -af "volumedetect" -f null - 2>&1 | awk '/mean_volume:/ {print $(NF-1); exit}' || true)"
+if [ -n "$COLD_OPEN_MEAN" ]; then
+  COLD_OPEN_OK="$(awk -v v="$COLD_OPEN_MEAN" 'BEGIN {print (v >= -22.0) ? 1 : 0}')"
+  if [ "$COLD_OPEN_OK" -eq 1 ]; then
+    echo "[OK] Cold-open 0~0.5s mean_volume = ${COLD_OPEN_MEAN} dB (>= -22.0 dB, zero dead-air)"
+  else
+    echo "[FAIL] Cold-open 0~0.5s mean_volume = ${COLD_OPEN_MEAN} dB < -22.0 dB (silent intro detected)"
+    COLD_OPEN_FAILS=1
+  fi
+else
+  echo "[WARN] Could not measure cold-open 0~0.5s mean_volume"
+fi
+
+LRA_VAL="$(ffmpeg -v info -i "$VIDEO_PATH" -af "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json" -f null - 2>&1 | awk -F'"' '/"input_lra"/ {print $4; exit}' || true)"
+if [ -n "$LRA_VAL" ]; then
+  echo "[INFO] Audio dynamic range LRA = ${LRA_VAL} LU (viral target >= 4.0 LU)"
+fi
+
+SCENE_CUTS="$(ffmpeg -v info -i "$VIDEO_PATH" -vf "select='gt(scene,0.25)',showinfo" -f null - 2>&1 | grep -c "pts_time:" || true)"
+echo "[INFO] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS}"
 
 echo "=== 4. Extract Intro (0.2s), Keyframes (every 5s), 360x640 Contact Sheet & Scene Summary ==="
 rm -f "$QC_DIR"/intro_02s.jpg "$QC_DIR"/intro_05s.jpg "$QC_DIR"/frame_*.jpg "$QC_DIR"/contact_sheet.jpg "$QC_DIR"/scene_summary.txt
@@ -223,18 +245,32 @@ if chars_per_sec is None:
     if eff_chars is not None and speech_ms and float(speech_ms) > 0:
         chars_per_sec = round(float(eff_chars) / (float(speech_ms) / 1000.0), 2)
 
+total_dur_sec = stats.get("total_duration_sec")
+if total_dur_sec is None and stats.get("total_duration_ms"):
+    total_dur_sec = float(stats["total_duration_ms"]) / 1000.0
+if total_dur_sec is not None:
+    td = float(total_dur_sec)
+    if td > 60.5:
+        print(f"[FAIL] Total duration = {td:.2f}s > 60s hard cap")
+        fails += 1
+    elif 30.0 <= td <= 55.0:
+        print(f"[OK] Total duration = {td:.2f}s (elastic target 30~55s, hard cap <= 60s)")
+    else:
+        print(f"[WARN] Total duration = {td:.2f}s (elastic target 30~55s, hard cap <= 60s)")
+        warns += 1
+
 if eff_chars is not None:
     ec = int(eff_chars)
-    if ec > 240:
-        print(f"[FAIL] Effective chars = {ec} > 240 hard cap (<= 60s, no filler)")
+    if ec > 290:
+        print(f"[FAIL] Effective chars = {ec} > 290 hard cap (<= 60s, no filler)")
         fails += 1
-    elif 175 <= ec <= 215:
-        print(f"[OK] Effective chars = {ec} (ideal 180~210)")
-    elif 215 < ec <= 240:
-        print(f"[WARN] Effective chars = {ec} in 215~240 flex buffer (ideal 180~210; confirm complex mechanism & zero filler)")
+    elif 150 <= ec <= 240:
+        print(f"[OK] Effective chars = {ec} (elastic target 150~240, hard cap <= 290)")
+    elif 240 < ec <= 290:
+        print(f"[WARN] Effective chars = {ec} in 240~290 deep-mechanism flex buffer (confirm zero filler & <= 60s)")
         warns += 1
     else:
-        print(f"[WARN] Effective chars = {ec} (ideal 180~210, hard cap <= 240)")
+        print(f"[WARN] Effective chars = {ec} (elastic target 150~240, hard cap <= 290)")
         warns += 1
 else:
     print("[WARN] Effective chars count not found in metadata")
@@ -242,13 +278,13 @@ else:
 
 if chars_per_sec is not None:
     cps = float(chars_per_sec)
-    if cps > 5.8:
-        print(f"[FAIL] Net voice pace chars_per_sec = {cps:.2f} > 5.8 字/秒 hard cap")
+    if cps > 6.2:
+        print(f"[FAIL] Net voice pace chars_per_sec = {cps:.2f} > 6.2 字/秒 hard cap")
         fails += 1
-    elif 4.2 <= cps <= 5.5:
-        print(f"[OK] Net voice pace chars_per_sec = {cps:.2f} 字/秒 (v2.1 target 4.2~5.5)")
+    elif 4.2 <= cps <= 5.8:
+        print(f"[OK] Net voice pace chars_per_sec = {cps:.2f} 字/秒 (v2.2 target 4.2~5.8)")
     else:
-        print(f"[WARN] Net voice pace chars_per_sec = {cps:.2f} 字/秒 (v2.1 target 4.2~5.5)")
+        print(f"[WARN] Net voice pace chars_per_sec = {cps:.2f} 字/秒 (v2.2 target 4.2~5.8)")
         warns += 1
 else:
     print("[WARN] chars_per_sec could not be derived from metadata")
@@ -453,17 +489,17 @@ if not duck_enabled:
     print("[FAIL] bgm_ducking is disabled or missing")
     fails += 1
 else:
-    db_ok = duck_db is not None and (-28.5 <= duck_db <= -23.5)
-    gain_ok = duck_gain is not None and (0.035 <= duck_gain <= 0.075)
+    db_ok = duck_db is not None and (-28.5 <= duck_db <= -19.5)
+    gain_ok = duck_gain is not None and (0.035 <= duck_gain <= 0.11)
     if db_ok or gain_ok:
         detail = []
         if duck_db is not None:
             detail.append(f"{duck_db:.1f}dB")
         if duck_gain is not None:
             detail.append(f"gain={duck_gain}")
-        print(f"[OK] bgm_ducking enabled ({', '.join(detail)}; target -24dB ~ -28dB / ~0.06 gain)")
+        print(f"[OK] bgm_ducking enabled ({', '.join(detail)}; target -20dB ~ -28dB)")
     elif duck_db is not None or duck_gain is not None:
-        print(f"[FAIL] bgm_ducking level out of target range (-24dB ~ -28dB / ~0.06 gain): db={duck_db}, gain={duck_gain}")
+        print(f"[FAIL] bgm_ducking level out of target range (-20dB ~ -28dB): db={duck_db}, gain={duck_gain}")
         fails += 1
     else:
         print("[WARN] bgm_ducking enabled, but duck dB/gain level not reported")
@@ -567,7 +603,7 @@ else
   echo "[SKIP] No voice_meta*.json or storyboard*.json found near $VIDEO_PATH (optional Step 5 skipped)."
 fi
 
-if [ "$STAGE_FREEZE_FAILS" -ne 0 ] || [ "$META_EXIT" -ne 0 ]; then
-  echo "[FAIL] Overall qc_check.sh failed (STAGE_FREEZE_FAILS=$STAGE_FREEZE_FAILS, META_EXIT=$META_EXIT)"
+if [ "$STAGE_FREEZE_FAILS" -ne 0 ] || [ "$COLD_OPEN_FAILS" -ne 0 ] || [ "$META_EXIT" -ne 0 ]; then
+  echo "[FAIL] Overall qc_check.sh failed (STAGE_FREEZE_FAILS=$STAGE_FREEZE_FAILS, COLD_OPEN_FAILS=$COLD_OPEN_FAILS, META_EXIT=$META_EXIT)"
   exit 1
 fi
