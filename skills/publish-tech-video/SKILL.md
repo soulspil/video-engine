@@ -1,6 +1,6 @@
 ---
 name: publish-tech-video
-description: End-to-end daily short-video creation workflow (09:45 morning tech & 19:00 evening AI schedule). Coordinates Stage 1-7 with explicit model routing and 6 quota-saving hard switches: Medium research, High script + script_lint (<=14 chars/line, 150-240 chars elastic 30-55s / <=290 chars <=60s cap, mid-roll re-hook & farewell cliche check) + stateless Opus (or Carbon High after both weekly & 5h Claude quotas exhaust) content review, Neon High storyboard-director + storyboard_lint.py (zero-latency introMs=0, HookImpact image_bank full-bleed backdrop, ChapterProgressBar hidden by default, 4 themePreset presets w/ cyber_real Tech default, 11-template registry incl. DataTrendChart, >=2 high-density non-list components, 3-zone vertical layout), stateless Hydrogen High 4A-Review storyboard semantic gate, slim Hydrogen High video-producer + audio_engine.py (--ref-audio 3-voice rotation, default atempo=1.00, 9-track CC0 BGM keyword routing, whole-scene TTS -> silero-vad + 15ms afade + -14 LUFS loudnorm -> stable-ts alignment + Whisper low-confidence retry + en.srt export) + Zone 3 pure-Chinese keyword emphasis subtitles, preview_keyframes.py single-shot multi-image Neon High 5A QA, stateless Hydrogen High 5B final MP4 QC (600s timer logs duration without interrupting if still working; fallback to stateless Hydrogen Medium only on high error/stall/tight pool), optional 3:4 XHS video cover (render_xhs_cards.py --storyboard), parallel multi-platform publishing, and whitelist cleanup keeping video-{HHMM}.mp4, en.srt, and video-{HHMM}.md.
+description: End-to-end daily short-video creation workflow (09:45 morning tech & 19:00 evening AI schedule). Coordinates Stage 1-7 with explicit model routing and 6 quota-saving hard switches: Medium research, High script + script_lint (<=14 chars/line, 150-240 chars elastic 30-55s / <=290 chars <=60s cap, mid-roll re-hook & farewell cliche check) + stateless Opus (or Carbon High after both weekly & 5h Claude quotas exhaust) content review, Neon High storyboard-director + storyboard_lint.py (zero-latency introMs=0, HookImpact image_bank full-bleed backdrop, ChapterProgressBar hidden by default, 4 themePreset presets w/ cyber_real Tech default, 11-template registry incl. DataTrendChart, >=2 high-density non-list components, 3-zone vertical layout), stateless Helium High 4A-Review storyboard semantic gate, slim Helium High video-producer + audio_engine.py (--ref-audio 3-voice rotation, default atempo=1.00, 9-track CC0 BGM keyword routing, whole-scene TTS -> silero-vad + 15ms afade + -14 LUFS loudnorm -> stable-ts alignment + Whisper low-confidence retry + en.srt export) + Zone 3 pure-Chinese keyword emphasis subtitles, preview_keyframes.py single-shot multi-image Neon High 5A QA, stateless Helium High 5B final MP4 QC (600s timer logs duration without interrupting if still working; fallback to stateless Helium Medium only on high error/stall/tight pool), optional 3:4 XHS video cover (render_xhs_cards.py --storyboard), parallel multi-platform publishing, and whitelist cleanup keeping video-{HHMM}.mp4, en.srt, and video-{HHMM}.md.
 ---
 
 # 大众科技短视频自动化制作工作流 (Publish Tech Video Workflow)
@@ -17,27 +17,27 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
 
 | 阶段节点 | 负责角色 | 主力显式 Model ID | 额度水位/失败时降级与升级路由 |
 | :--- | :--- | :--- | :--- |
-| **Swarm 主控调度** | Coordinator / Sidecar `--model` | `gemini-4-hydrogen-medium` | 无 |
-| **Stage 1（选题调研）** | `topic-researcher` (`tech-topic-research`) | `gemini-4-hydrogen-medium` | 无 |
-| **Stage 2（写口播稿）** | `script-writer` | `gemini-4-hydrogen-high` | 5h 额度紧张时降 `gemini-4-hydrogen-medium` |
-| **Stage 3（审口播稿）** | 无状态 `content-reviewer` | `claude-opus-5-5-high` *(全链路唯一占用 Claude 池节点)* | 仅当确认 Claude **周额度与 5 小时额度均已用尽**后切换 **`gemini-4-carbon-high`**（Gemini 合并池高水位紧张时降 `gemini-4-carbon-medium` / 无状态 `gemini-4-hydrogen-high`） |
-| **Stage 4A（分镜导演）** | `storyboard-director` | `gemini-4-neon-high` | 合并池水位紧张或 Neon 限流报错时降级 `gemini-4-neon-medium` 或 `gemini-4-hydrogen-medium` |
-| **Stage 4A-Review（分镜语义复审）** | 无状态 `storyboard-reviewer` | `gemini-4-hydrogen-high` | 仅在 `storyboard_lint.py` PASS 后触发；合并池水位紧张或高档限流时降 `gemini-4-hydrogen-medium`，最多返工 2 轮 |
-| **Stage 4B（工程制作）** | 瘦身 `video-producer` | `gemini-4-hydrogen-high` | • 模板稳定后常规填参或合并池水位紧张时降档 `gemini-4-hydrogen-medium`<br>• **严禁路由至 Claude**<br>• 同一编译/构图问题连续 2 次失败时临时升级调用 1 次 `gemini-4-argon-high` 救场 |
-| **Stage 5A（静帧快审）** | `visual-qa-reviewer` | `gemini-4-neon-high` | 合并池水位紧张或 Neon 限流报错时降级 `gemini-4-neon-medium` 或 `gemini-4-hydrogen-high` |
-| **Stage 5B（成片终审）** | 独立无状态 `video-reviewer` | `gemini-4-hydrogen-high` | 5A 已由 `neon-high` 异构把关；**600 秒计时器仅记录实际耗时不中断（仍在 `working` 时等其审完），仅 `high` 明确报错/确认停滞或合并池水位紧张时降级独立无状态 `gemini-4-hydrogen-medium`** |
-| **Stage 6（多平台发布）** | `video-publisher` | `gemini-4-hydrogen-medium` | 无 |
+| **Swarm 主控调度** | Coordinator / Sidecar `--model` | `gemini-4-helium-medium` | 无 |
+| **Stage 1（选题调研）** | `topic-researcher` (`tech-topic-research`) | `gemini-4-helium-medium` | 无 |
+| **Stage 2（写口播稿）** | `script-writer` | `gemini-4-helium-high` | 5h 额度紧张时降 `gemini-4-helium-medium` |
+| **Stage 3（审口播稿）** | 无状态 `content-reviewer` | `claude-opus-5-5-high` *(全链路唯一占用 Claude 池节点)* | 仅当确认 Claude **周额度与 5 小时额度均已用尽**后切换 **`gemini-4-carbon-high`**（Gemini 合并池高水位紧张时降 `gemini-4-carbon-medium` / 无状态 `gemini-4-helium-high`） |
+| **Stage 4A（分镜导演）** | `storyboard-director` | `gemini-4-neon-high` | 合并池水位紧张或 Neon 限流报错时降级 `gemini-4-neon-medium` 或 `gemini-4-helium-medium` |
+| **Stage 4A-Review（分镜语义复审）** | 无状态 `storyboard-reviewer` | `gemini-4-helium-high` | 仅在 `storyboard_lint.py` PASS 后触发；合并池水位紧张或高档限流时降 `gemini-4-helium-medium`，最多返工 2 轮 |
+| **Stage 4B（工程制作）** | 瘦身 `video-producer` | `gemini-4-helium-high` | • 模板稳定后常规填参或合并池水位紧张时降档 `gemini-4-helium-medium`<br>• **严禁路由至 Claude**<br>• 同一编译/构图问题连续 2 次失败时临时升级调用 1 次 `gemini-4-argon-high` 救场 |
+| **Stage 5A（静帧快审）** | `visual-qa-reviewer` | `gemini-4-neon-high` | 合并池水位紧张或 Neon 限流报错时降级 `gemini-4-neon-medium` 或 `gemini-4-helium-high` |
+| **Stage 5B（成片终审）** | 独立无状态 `video-reviewer` | `gemini-4-helium-high` | 5A 已由 `neon-high` 异构把关；**600 秒计时器仅记录实际耗时不中断（仍在 `working` 时等其审完），仅 `high` 明确报错/确认停滞或合并池水位紧张时降级独立无状态 `gemini-4-helium-medium`** |
+| **Stage 6（多平台发布）** | `video-publisher` | `gemini-4-helium-medium` | 无 |
 
 ### 2. 必须严格执行的 6 条省额度硬开关
 
-1. **Stage 4B 分级降档与救场兜底**：日常默认 `gemini-4-hydrogen-high`；11 大标准模板稳定后常规纯填参期数或 5h 池紧张时可降为 `gemini-4-hydrogen-medium`；**严禁调 Claude**；连续 2 次编译或 5A 构图修复失败才临时升级 1 次 `gemini-4-argon-high` 救场。
+1. **Stage 4B 分级降档与救场兜底**：日常默认 `gemini-4-helium-high`；11 大标准模板稳定后常规纯填参期数或 5h 池紧张时可降为 `gemini-4-helium-medium`；**严禁调 Claude**；连续 2 次编译或 5A 构图修复失败才临时升级 1 次 `gemini-4-argon-high` 救场。
 2. **自愈循环熔断上限**：Stage 4A `storyboard_lint.py` 自动修正最多 **3 次**；Stage 5A 静帧快审打回 Stage 4B 局部修复最多 **2 次**；超限立即停机并输出详细报错交人工介入，严禁死循环烧额度。
 3. **Stage 5A 强制“单次多图合审”**：严禁循环单张调用！必须把 `preview/manifest.json` 与 `preview/` 下全部 PNG 截图打包放进**同一轮请求**里一次性全片合审输出 JSON，把 Argon High 消耗压到每期最多 1 次。
 4. **额度耗尽与合并池备胎路由**：主控开场前先调 `swarm(action="models")` 检查 `quota_remaining`：
-   - **Claude 池（Stage 3 专用）**：仅当确认 Claude **周额度与 5 小时额度均已用尽**后，才允许将 Stage 3 切换至 `gemini-4-carbon-high`（若合并池高水位紧张再降 `gemini-4-carbon-medium` / 独立无状态 `gemini-4-hydrogen-high`）；
-   - **Gemini 合并池（全系 Gemini 共享同一额度池）**：不再假定跨系列 `high` 拥有独立额度——当合并池水位紧张或高档限流报错时，Stage 4A `gemini-4-neon-high` 降 `gemini-4-neon-medium` 或 `gemini-4-hydrogen-medium`，Stage 4A-Review `gemini-4-hydrogen-high` 降 `gemini-4-hydrogen-medium`，Stage 4B `gemini-4-hydrogen-high` 降 `gemini-4-hydrogen-medium`，Stage 5A `gemini-4-neon-high` 降 `gemini-4-neon-medium`（或 `gemini-4-hydrogen-high`），Stage 5B `gemini-4-hydrogen-high` **仅在 `high` 明确报错、确认停滞或合并池紧张时降级独立无状态 `gemini-4-hydrogen-medium`（600s 计时器到点只记录实际耗时，不中断正常 `working` 中的审片）**。
+   - **Claude 池（Stage 3 专用）**：仅当确认 Claude **周额度与 5 小时额度均已用尽**后，才允许将 Stage 3 切换至 `gemini-4-carbon-high`（若合并池高水位紧张再降 `gemini-4-carbon-medium` / 独立无状态 `gemini-4-helium-high`）；
+   - **Gemini 合并池（全系 Gemini 共享同一额度池）**：不再假定跨系列 `high` 拥有独立额度——当合并池水位紧张或高档限流报错时，Stage 4A `gemini-4-neon-high` 降 `gemini-4-neon-medium` 或 `gemini-4-helium-medium`，Stage 4A-Review `gemini-4-helium-high` 降 `gemini-4-helium-medium`，Stage 4B `gemini-4-helium-high` 降 `gemini-4-helium-medium`，Stage 5A `gemini-4-neon-high` 降 `gemini-4-neon-medium`（或 `gemini-4-helium-high`），Stage 5B `gemini-4-helium-high` **仅在 `high` 明确报错、确认停滞或合并池紧张时降级独立无状态 `gemini-4-helium-medium`（600s 计时器到点只记录实际耗时，不中断正常 `working` 中的审片）**。
 5. **Stage 3 无状态极简投喂**：仅在 `script_lint.py` 返回 `PASS`（退出码 `0`）后才启动 `content-reviewer`；新开干净单轮上下文（禁止 `fork`），仅投喂《选题立项卡》核心核验行与 `script-{HHMM}.md` 定稿，严禁携带 Stage 1 搜索历史或 Stage 2 废稿记录。
-6. **Stage 5B 强制无状态隔离与轻量防漏审**：Stage 5B 启动 `video-reviewer`（`gemini-4-hydrogen-high`）时必须**新开完全独立的干净会话（严禁复用或 `fork` `video-producer`）**，传成片 MP4（仅 CLI）、`master_audio.mp3`、`qc_frames-{HHMM}/scene_summary.txt`（替代首轮盲读上千行完整 `storyboard` JSON）、`360×640`/格 `contact_sheet.jpg`、`intro_02s.jpg` 与 2~3 张代表性原尺寸 `frame_*.jpg`，既省上下文又堵住小字、音画对齐与主舞台静止盲区。
+6. **Stage 5B 强制无状态隔离与轻量防漏审**：Stage 5B 启动 `video-reviewer`（`gemini-4-helium-high`）时必须**新开完全独立的干净会话（严禁复用或 `fork` `video-producer`）**，传成片 MP4（仅 CLI）、`master_audio.mp3`、`qc_frames-{HHMM}/scene_summary.txt`（替代首轮盲读上千行完整 `storyboard` JSON）、`360×640`/格 `contact_sheet.jpg`、`intro_02s.jpg` 与 2~3 张代表性原尺寸 `frame_*.jpg`，既省上下文又堵住小字、音画对齐与主舞台静止盲区。
 
 > **Swarm 按段投喂铁律（禁主控与各角色全文盲读本 Skill）**：本 `SKILL.md` 超过 33 KB。**主控（Coordinator）开局应优先读取轻量化 [coordinator-cheat-sheet.md](file:///Users/caozhaorui/.gemini/config/skills/publish-tech-video/references/coordinator-cheat-sheet.md)（~1.8 KB）按图索骥**，且全程严禁主控自己盲读 `topic/script/video.md` 全文或代改稿代跑 lint；通过 `swarm` 唤醒各阶段 Worker 时，必须在 `brief` 中直接给出本阶段关键约束或仅指定本阶段行号区间，**严禁让任何角色开局无行号全文重读整份 `publish-tech-video/SKILL.md`**。
 >
@@ -47,8 +47,8 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
 
 ## 二、 标准执行流水线 (Execution Pipeline)
 
-### Stage 1: 共享选题调研 (`topic-researcher` · `gemini-4-hydrogen-medium`)
-- **调度方式**：主控先调用 `swarm(action="models")` 检查各模型 `quota_remaining`，再通过 `swarm(action="add", name="topic-researcher", model="gemini-4-hydrogen-medium", ...)` 启动选题调研。
+### Stage 1: 共享选题调研 (`topic-researcher` · `gemini-4-helium-medium`)
+- **调度方式**：主控先调用 `swarm(action="models")` 检查各模型 `quota_remaining`，再通过 `swarm(action="add", name="topic-researcher", model="gemini-4-helium-medium", ...)` 启动选题调研。
 - 激活并严格遵循 [tech-topic-research](file:///Users/caozhaorui/.gemini/config/skills/tech-topic-research/SKILL.md) Skill，产出当天《选题立项卡》并落盘为 `topic-{HHMM}.md`（检查近 3 天同场次 `video-{HHMM}.md` 的 `下期埋钩待填`——刻意错开次日连播同款，优先在 **2～3 天内**承接未填钩子；完成**近 30 天 `video/` 与 `article/` 双库全量交叉去重**含当日各场次，符合七大标准及“AI选题从需求出发”要求，并**强制附带固定格式《热度证据》行**，无此行不送审）。
 - **去重硬门禁**：落盘 `topic-{HHMM}.md` 后，**必须运行** `topic_dedup.py --topic <topic-{HHMM}.md>`，仅当退出码为 `0`（`PASS`）时才允许进入 Stage 2；返回 `1`（`FAIL`）则直接换题重选。
 - **短视频高回报选题池**（早场科技四赛道 + 晚场 AI 四赛道双轮换；**严禁连续两期同场次选同一赛道**）：
@@ -67,8 +67,8 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
   1. **① 能否画出“一眼懂”的核心 3 秒动效？**（能画出 Token 切块、充电曲线、芯片针脚的拍；**纯讲菜单设置步骤的题直接砍掉**——手机操作录屏 3 秒比代码动画更合适。）
   2. **② 看完有没有“社交货币”或“收藏价值”？**（能让观众感叹“难怪！”或转发给同事的优先做；平淡说明书式冷知识慎选。）
 
-### Stage 2: 口播文案撰写与三步去 AI 味 (`script-writer` · `gemini-4-hydrogen-high`)
-- **调度方式**：`swarm(action="add", name="script-writer", model="gemini-4-hydrogen-high", ...)`（5h 池紧张时降档 `gemini-4-hydrogen-medium`）。**严禁 `script-writer` 读取 `publish-tech-video/SKILL.md` 与 `tech-content-review/SKILL.md`**，由主控在派单中直接提供约束与 `script_lint.py` 调用命令（`/Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 /Users/caozhaorui/workspace/medias/video-engine/script_lint.py <script_path>`）。
+### Stage 2: 口播文案撰写与三步去 AI 味 (`script-writer` · `gemini-4-helium-high`)
+- **调度方式**：`swarm(action="add", name="script-writer", model="gemini-4-helium-high", ...)`（5h 池紧张时降档 `gemini-4-helium-medium`）。**严禁 `script-writer` 读取 `publish-tech-video/SKILL.md` 与 `tech-content-review/SKILL.md`**，由主控在派单中直接提供约束与 `script_lint.py` 调用命令（`/Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 /Users/caozhaorui/workspace/medias/video-engine/script_lint.py <script_path>`）。
 - **严格执行三步去 AI 味写稿工作流（`de-ai-zh-write`）**：
   1. **动笔（`open-writing-skill`）**：先读 [open-writing-skill/voices/voiceover.md](file:///Users/caozhaorui/.gemini/config/skills/open-writing-skill/voices/voiceover.md) 口播音色卡与 [banned-words.md](file:///Users/caozhaorui/.gemini/config/skills/open-writing-skill/references/banned-words.md)，**单轮一口气写完**，绝不先列“一、二、三”大纲再填空。
   2. **去水保真（`shuorenhua`）**：用 [说人话 Skill](file:///Users/caozhaorui/.gemini/config/skills/shuorenhua/SKILL.md) 对初稿最小化删水，保住事实、数字、条件与骨架（**不编新材料，不靠硬塞网络梗装真人**）。
@@ -103,12 +103,12 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
 - **硬开关 4 & 5（无状态极简投喂 + 唯一 Claude 池节点）**：
   - **仅在 `script_lint.py` 返回 `PASS`（退出码 `0`）后才启动 `content-reviewer`**；若退出码为 `1`（`FAIL`），直接打回 `script-writer` 修改，绝不浪费审稿额度。
   - **新开完全干净的单轮上下文（严禁 `fork`）**：`swarm(action="add", name="content-reviewer", model="claude-opus-5-5-high", ...)`（**不传 `fork`**），**仅投喂《选题立项卡》核心核验行与 `script-{HHMM}.md` 定稿**，严禁携带 Stage 1 搜索历史或 Stage 2 废稿记录。
-  - 若确认 Claude **周额度与 5 小时额度均已用尽**，切换 `gemini-4-carbon-high`（合并池高水位紧张时降 `gemini-4-carbon-medium` 或独立无状态 `gemini-4-hydrogen-high`）。
+  - 若确认 Claude **周额度与 5 小时额度均已用尽**，切换 `gemini-4-carbon-high`（合并池高水位紧张时降 `gemini-4-carbon-medium` 或独立无状态 `gemini-4-helium-high`）。
 - 调用 [tech-content-review](file:///Users/caozhaorui/.gemini/config/skills/tech-content-review/SKILL.md) Skill（`mode: video-script`，**责任前置铁律：所有文案级与台词级问题必须在 Stage 3 清零，严禁流入 4B/5B**；**贯彻“事实完整度 > 视频时长”红线：仅在事实残缺、省略关键前提/平台归属、跑题或注水废话时打回，严禁按固定字数硬砍口播**；按 `de-ai-zh-write` 审稿路线执行：事实与科普常识优先于文风——**必输出①科普事实挑刺 Fact-Check、②多平台设置与原理前提完整度（禁省关键定语与“点灭/护电芯”等紧缩词）、③逐句 TTS 连读断句扫雷（连续 >12 汉字无标点直接拦截补逗号，助词/动词/数字+单位无割裂）、④词表外口语多音字及“名词尾字+高频副词/助词”分词歧义扫雷四项显式核验结论**，跳过第 1 步，用 `shuorenhua` 小改 + 17 条点数 ≥3 退回）。
 - 审核 `REJECT` 则立即打回修改重审（**最多返工 2 轮**），**必须拿到 `PASS` 后才允许交给 Stage 4A 分镜导演**。
 
 ### Stage 4A: 专业分镜导演与结构校验 (`storyboard-director` · `gemini-4-neon-high`)
-- **调度与降级路由（硬开关 4）**：通过 `swarm(action="add", name="storyboard-director", model="gemini-4-neon-high", ...)` 启动分镜导演（合并池水位紧张或 Neon 限流报错时降级 `gemini-4-neon-medium` 或 `gemini-4-hydrogen-medium`）。
+- **调度与降级路由（硬开关 4）**：通过 `swarm(action="add", name="storyboard-director", model="gemini-4-neon-high", ...)` 启动分镜导演（合并池水位紧张或 Neon 限流报错时降级 `gemini-4-neon-medium` 或 `gemini-4-helium-medium`）。
 - **输入**：`PASS` 后的 `script-{HHMM}.md`、《选题立项卡》（含背景线索/实录/官方出处截图来源）、`/Users/caozhaorui/workspace/medias/video-engine/src/remotion/registry.json`（**11 大标准组件注册表**：含原 6 类基础模板 + 5 类高密度动效组件）以及 **`/Users/caozhaorui/workspace/medias/video-engine/public/assets/static_bank/manifest.json`**（离线暗黑视觉素材库索引，含 `intro_bg/*.mp4`、`broll_bank/*.mp4`、`icons_3d/*.png`、`image_bank/*.png`）。
 - **`storyboard-director` System Prompt 核心约束（必含条款）**：
   1. **幕数、零延迟冷启动 (`introMs: 0`) 与 `S01` 钩子破题**：将口播稿拆分为 **6～8 幕（Scenes）**；**`videoConfig.introMs` 默认设为 `0`（零延迟冷启动，不再强制 500ms 无声片头）**，如需动态背景仍可由 `videoConfig.introBgVideo`（严禁写 `introBgPath`）补充，**第 1 幕 `S01`（`HookImpact`）优先挂载高冲击 `image_bank` 全屏底图（`scrimOpacity=0.24`，开场 Hook 窗口自动隐藏顶部 `Zone1Header` 以消除三重文字复读）**并配 `>=2` 个 Beat 先声夺人破题；幕间 **`pauseAfterMs` 固定 `250～350ms`（默认 `300ms`）**，**最后一幕设置 `pauseAfterMs >= 350`（`350~500ms`）留足尾音缓冲（取消固定 6 秒 `ActionCard` 慢收尾，结尾改为 1 句反常识收束或强争议互动钩子的干脆收尾）**；遵循**事实完整度 > 视频时长**（弹性时长 **30–55 秒**，轻技巧 30–42s、深度机制 42–55s，硬上限 `<= 60s`，有效字数 150–240 字、深度机制 `<= 290` 字，严禁为凑短砍核心事实）。**每幕必须同时包含 Zone 1 顶部主标题（`zone1Title`，开场 Hook 窗自动隐身）、Zone 2 核心视觉组件（`visualTemplate`，禁止孤岛 3 行灰卡，长串菜单路径/IP/快捷键转入画面 HUD）与 Zone 3 纯中文重点字幕（`subtitles`），并显式填写连续单调的 `chapter` 字段（`ChapterProgressBar` 默认不开启，仅在显式配置 `videoConfig.showChapterBar: true` 时启用）**，**严禁在 `videoConfig.chapters` 中手动硬编码错位的 `startFrame`/`endFrame`**。
@@ -151,9 +151,9 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
     ```
   - 若不通过，根据 JSON 报错自动修正并重跑，**最多自动修正 3 次**；超过 3 次仍不通过立即停机并输出完整报错交人工介入，严禁死循环烧额度。
 
-### Stage 4A-Review: 无状态分镜语义前置复审 (`storyboard-reviewer` · `gemini-4-hydrogen-high`)
+### Stage 4A-Review: 无状态分镜语义前置复审 (`storyboard-reviewer` · `gemini-4-helium-high`)
 - **前置门禁**：仅在 `storyboard_lint.py` 返回 `PASS`（退出码 `0`）后触发，旨在 Stage 4B 跑耗时的配音与抽帧之前拦截“正则查不出的分镜语义敷衍与 4A 新编文案硬伤”。
-- **无状态极简调度**：`swarm(action="add", name="storyboard-reviewer", model="gemini-4-hydrogen-high", ...)`（合并池水位紧张或高档限流时降 `gemini-4-hydrogen-medium`，严禁 `fork` 导演会话，严禁调用 Claude），**仅投喂 `storyboard-{HHMM}.json` 路径**（禁止读取 `.py`/`.tsx` 源码），调用 [tech-content-review](file:///Users/caozhaorui/.gemini/config/skills/tech-content-review/SKILL.md) `mode: storyboard` 在单轮内完成 5 条红线复审：
+- **无状态极简调度**：`swarm(action="add", name="storyboard-reviewer", model="gemini-4-helium-high", ...)`（合并池水位紧张或高档限流时降 `gemini-4-helium-medium`，严禁 `fork` 导演会话，严禁调用 Claude），**仅投喂 `storyboard-{HHMM}.json` 路径**（禁止读取 `.py`/`.tsx` 源码），调用 [tech-content-review](file:///Users/caozhaorui/.gemini/config/skills/tech-content-review/SKILL.md) `mode: storyboard` 在单轮内完成 5 条红线复审：
   1. **视觉隐喻禁敷衍**：具体可见物理现象（如滚动黑条纹、屏幕偏色）必须配具象对比模拟效果，严禁用纯抽象进度条替代；
   2. **4A 新编文案质量**：开场终端中文化、无多余标准号或术语堆砌、无科普常识错误；
   3. **多行列表高亮不抢跑**：对照 `narration` 先后顺序核查 `highlightSequence`；
@@ -161,11 +161,11 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
   5. **章节 `chapter`、主标题与纯中文重点字幕高亮**：每幕显式填写 Zone 1 顶部主标题 `zone1Title`（`<= 14` 个汉字且单行显示），卡片内部小标题严禁与 `zone1Title` 文字完全重复；章节语义准确，Zone 3 中文单行 `<= 14` 字、`highlights` 仅 `0~2` 个精确子串（`pop_yellow`/`pill_red`/`pill_accent`，未跨词粘连），`en` 翻译完整供 `en.srt` 导出。
 - **打回上限**：`REJECT` 按 `sceneId` 退回 `storyboard-director` 修改并重跑 `storyboard_lint.py`（**最多返工 2 轮**），拿到 `PASS` 后放行 Stage 4B。
 
-### Stage 4B: 瘦身工程制作 (`video-producer` · `gemini-4-hydrogen-high`)
-- **调度与分级降档/救场（硬开关 1）**：通过 `swarm(action="add", name="video-producer", model="gemini-4-hydrogen-high", ...)` 启动瘦身 `video-producer`：
-  - 11 大标准模板稳定后常规纯填参期数或 5h 池紧张时，可降档 `gemini-4-hydrogen-medium`；
+### Stage 4B: 瘦身工程制作 (`video-producer` · `gemini-4-helium-high`)
+- **调度与分级降档/救场（硬开关 1）**：通过 `swarm(action="add", name="video-producer", model="gemini-4-helium-high", ...)` 启动瘦身 `video-producer`：
+  - 11 大标准模板稳定后常规纯填参期数或 5h 池紧张时，可降档 `gemini-4-helium-medium`；
   - **严禁路由至 Claude**；
-  - **轻量接力防 `200K+` 慢推理雪崩**：当 `video-producer` 进入第 2 轮及以上返工且上下文已偏重（`>150K` 或此前已 `read_file` 注入过音频后再次改代码），或 `300s` 看门狗触发后查其 `transcript` 最后一步已超过 6~8 分钟无新工具调用且无子进程（巡检进程一律用 `ps -eo pid,etime,comm` 或 `pgrep -l`，**严禁无过滤 `ps aux` 把后台 Cron 长命令行塞进上下文**），优先 `kill` 原实例并新开干净 `video-producer-2`（仍保持 `gemini-4-hydrogen-high` 冷启动接力）；仅当同一编译、渲染或构图问题连续失败 **2 次**时，才允许临时升级调用 **1 次** `gemini-4-argon-high`（或 `gemini-4-neon-high`）救场。
+  - **轻量接力防 `200K+` 慢推理雪崩**：当 `video-producer` 进入第 2 轮及以上返工且上下文已偏重（`>150K` 或此前已 `read_file` 注入过音频后再次改代码），或 `300s` 看门狗触发后查其 `transcript` 最后一步已超过 6~8 分钟无新工具调用且无子进程（巡检进程一律用 `ps -eo pid,etime,comm` 或 `pgrep -l`，**严禁无过滤 `ps aux` 把后台 Cron 长命令行塞进上下文**），优先 `kill` 原实例并新开干净 `video-producer-2`（仍保持 `gemini-4-helium-high` 冷启动接力）；仅当同一编译、渲染或构图问题连续失败 **2 次**时，才允许临时升级调用 **1 次** `gemini-4-argon-high`（或 `gemini-4-neon-high`）救场。
 - **瘦身施工规范（严禁越权改稿、严禁手搓廉价组件、先看骨架再按行读源码、严控步数水位）**：
   0. **先看代码骨架再按行号切片精读（禁盲读主 Skill 与脚本源码，严控音频注入）**：
      - **严禁用 `read_file` 读取 36KB `publish-tech-video/SKILL.md` 及 `audio_engine.py`、`storyboard_lint.py`、`preview_keyframes.py`、`qc_check.sh` 等脚本源码**，直接按主控派单中的命令行调用；
@@ -205,13 +205,13 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
        立即将 `preview/manifest.json` 与 `preview/` 下全部 PNG 截图提交 Stage 5A。
 
 ### Stage 5A: 渲染前静帧快审 (`visual-qa-reviewer` · `gemini-4-neon-high`)
-- **调度与降级路由（硬开关 4）**：通过 `swarm(action="add", name="visual-qa-reviewer", model="gemini-4-neon-high", ...)` 调度静帧快审（合并池水位紧张或 Neon 限流报错时，降级为 `gemini-4-neon-medium` 或 `gemini-4-hydrogen-high`）。
+- **调度与降级路由（硬开关 4）**：通过 `swarm(action="add", name="visual-qa-reviewer", model="gemini-4-neon-high", ...)` 调度静帧快审（合并池水位紧张或 Neon 限流报错时，降级为 `gemini-4-neon-medium` 或 `gemini-4-helium-high`）。
 - **硬开关 3（强制单次多图合审）**：严禁循环单张调用！主控必须把 `preview/manifest.json` 与 `preview/` 下全部 PNG 截图**打包放进同一轮请求**里交给 `visual-qa-reviewer`，按 [tech-video-review](file:///Users/caozhaorui/.gemini/config/skills/tech-video-review/SKILL.md) **Stage 5A** 6 条视觉红线一次性全片合审并输出规范 JSON。
 - **硬开关 2（局部修复与熔断上限）**：
   - `PASS`：放行 Stage 4B 执行完整 `remotion render` 输出成片 MP4；
   - `FAIL`：按 JSON 中标明的 `sceneId` 局部打回 Stage 4B 定点修复并重抽对应静帧复审，**最多打回 2 次**；超过 2 次仍不通过立即停机报错交人工介入。
 
-### Stage 5B: 完整渲染、`qc_check.sh` 与无状态成片终审 (`video-reviewer` · `gemini-4-hydrogen-high`)
+### Stage 5B: 完整渲染、`qc_check.sh` 与无状态成片终审 (`video-reviewer` · `gemini-4-helium-high`)
 1. **完整渲染与自动化技术质检**：
    - Stage 5A 明确 `PASS` 后，`video-producer` 执行完整 `npx remotion render ...` 导出 `video-{HHMM}.mp4`（9:16 `1080x1920` H.264 + AAC），**将 `audio-{HHMM}/en.srt` 复制为输出目录 `en.srt`（与 `video-{HHMM}.mp4` 同目录，UTF-8 无 BOM + 英文逗号毫秒格式，供 YouTube/X 外挂挂载）**，并同步准备多平台发布清单 `video-{HHMM}.md`；如需为小红书单独输出 `3:4`（`1242×1656`）高点击率封面，可调用 `render_xhs_cards.py --storyboard <storyboard-{HHMM}.json> --video-cover --out <cover_out.png>` 一键渲染。
    - 运行自动化质检脚本（内置 0~0.5s 冷启动无死寂 `mean_volume >= -22 dB`、Zone 2 主舞台区域 `crop=1080:1018:0:422,freezedetect=n=-55dB:d=2.0` **`<= 2.0s` 防静止硬门禁**、`LRA >= 4.0 LU` 与硬切次数 `scene_cuts >= 6` 节奏检测〔`QC_STRICT_PACING=1` 时转硬阻断〕、`-14 LUFS ±1` 响度校验、词间无 `>300ms` 异常停顿、`en.srt` 校验、`360×640`/格高清 `contact_sheet.jpg` 与 15~25 行 `scene_summary.txt`）：
@@ -219,9 +219,9 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
      /Users/caozhaorui/workspace/medias/video-engine/qc_check.sh <video_path> <qc_dir> <storyboard_or_voice_meta.json>
      ```
 2. **硬开关 6（强制完全独立无状态终审与防漏审补强）**：
-   - 主控必须**新开完全独立、不继承任何 Stage 4B 上下文的干净会话（严禁复用或 `fork` `video-producer`）**，通过 `swarm(action="add", name="video-reviewer", model="gemini-4-hydrogen-high", ...)` 调度 `gemini-4-hydrogen-high` 执行 `tech-video-review` **Stage 5B** 终审（第一道跨家族视觉审美已由 5A `neon-high` 完成；**600s 计时器到点仅记录耗时不中断仍在 `working` 的实例，仅当 `high` 明确报错/确认停滞或合并池水位紧张时才降级独立无状态 `gemini-4-hydrogen-medium`**）；
+   - 主控必须**新开完全独立、不继承任何 Stage 4B 上下文的干净会话（严禁复用或 `fork` `video-producer`）**，通过 `swarm(action="add", name="video-reviewer", model="gemini-4-helium-high", ...)` 调度 `gemini-4-helium-high` 执行 `tech-video-review` **Stage 5B** 终审（第一道跨家族视觉审美已由 5A `neon-high` 完成；**600s 计时器到点仅记录耗时不中断仍在 `working` 的实例，仅当 `high` 明确报错/确认停滞或合并池水位紧张时才降级独立无状态 `gemini-4-helium-medium`**）；
    - **仅传入**：成片 `video-{HHMM}.mp4`（仅供 `ffprobe`/`ffmpeg` 与 `qc_check.sh` 命令行检测，**严禁对 `.mp4` 调用 `read_file` 防流超时，亦严禁读取 `qc_check.sh` 或 `.tsx` 源码**）、轻量混音轨 `audio-{HHMM}/master_audio.mp3`（供 `read_file` 试听）、**`qc_frames-{HHMM}/scene_summary.txt`**（替代首轮盲读上千行完整 `storyboard-{HHMM}.json`；仅某幕异常时再按行号局部读取）、`qc_check.sh` 报告、`qc_frames/`（必读 `360×640`/格 `contact_sheet.jpg`、`intro_02s.jpg` 与 **2~3 张代表性原尺寸 `frame_*.jpg`** 防漏审小字）与验收清单。
-   - **长耗时节点计时与看门狗**：主控派发 Stage 4B（完整渲染/返工）时挂 `schedule(DurationSeconds=300, TimerCondition="any", ...)` 检查是否卡死（巡检进程一律用 `ps -eo pid,etime,comm` / `pgrep -l`，禁无过滤 `ps aux`；若 `video-producer` 上下文已偏重或已注入音频且超 6~8 分钟无新工具调用/无子进程，直接 `kill` 并新开干净 `video-producer-2` 接力）；派发 Stage 5B（成片终审）时挂 `schedule(DurationSeconds=600, TimerCondition="any", ...)` 作为**耗时观测计时器**——若 600s 内正常回传则自动取消（零开销），若 600s 计时器触发，主控唤醒后检查 `swarm(action="status")` 与 Worker 日志，**若其仍在 `working` 则仅记录“已超过 600s 仍在审校”并继续等待其完成，严禁直接 `kill` 中断**（最终交接汇报中记录 Stage 5B 实际总耗时）；仅在确认进程报错或停滞时才 `kill` 并降级独立无状态 `gemini-4-hydrogen-medium`。
+   - **长耗时节点计时与看门狗**：主控派发 Stage 4B（完整渲染/返工）时挂 `schedule(DurationSeconds=300, TimerCondition="any", ...)` 检查是否卡死（巡检进程一律用 `ps -eo pid,etime,comm` / `pgrep -l`，禁无过滤 `ps aux`；若 `video-producer` 上下文已偏重或已注入音频且超 6~8 分钟无新工具调用/无子进程，直接 `kill` 并新开干净 `video-producer-2` 接力）；派发 Stage 5B（成片终审）时挂 `schedule(DurationSeconds=600, TimerCondition="any", ...)` 作为**耗时观测计时器**——若 600s 内正常回传则自动取消（零开销），若 600s 计时器触发，主控唤醒后检查 `swarm(action="status")` 与 Worker 日志，**若其仍在 `working` 则仅记录“已超过 600s 仍在审校”并继续等待其完成，严禁直接 `kill` 中断**（最终交接汇报中记录 Stage 5B 实际总耗时）；仅在确认进程报错或停滞时才 `kill` 并降级独立无状态 `gemini-4-helium-medium`。
    - **终审把关重点**：遵循**事实完整度 > 视频时长**（弹性时长 **30–55 秒**：轻技巧 30–42s、深度机制 42–55s，硬上限 `<= 60s`，有效字数 150–240 字、深度机制弹性余量 `<= 290` 字；严禁为凑短砍核心事实，只砍废话、0.5s 开头静音和拖沓收尾）、含留白参考语速 **`4.2~5.8 字/秒`**、**0~0.5s 冷启动零死寂（`mean_volume >= -22.0 dB`）**、幕间 **`0.25~0.35s`**（默认 `300ms`）气口留白、`-14 LUFS ±1` 与 `15ms afade`、BGM `-20~-28 LUFS` 交替闪避、黑屏/静音/词间 `>300ms` 断层检测、试听 `AI`（禁 `诶爱`）与已标多音字/分词歧义/明显怪读兜底、**任意静态无变化时长 `<= 2.0 秒`（`>2.0s` 必拆多 Beat + ≥2 个高密度非列表组件）**、**首屏 `HookImpact` 全屏底图（开场无 `Zone1Header` 三重重复，默认不开启 `ChapterProgressBar`）**、**长串参数入 HUD 展示、取消结尾固定 6 秒 `ActionCard` 慢收尾**、**底部 15% 净空 + 纯中文硬字幕 `pop_yellow`/`pill_red` 高亮**、**外挂 `en.srt`（UTF-8 无 BOM + 英文逗号毫秒）同步归档**，以及 `video-{HHMM}.md` 发布清单齐全。
 3. **熔断与归档交付**：
    - 终审 `REJECT` 打回 `video-producer` 返工（**最多返工 2 轮**；同一问题连续失败 2 次或 2 轮仍不通过立即停机按 `Blocked` 上报）。
@@ -231,9 +231,9 @@ description: End-to-end daily short-video creation workflow (09:45 morning tech 
      - 多平台发布清单与标题标签：`video-{HHMM}.md`（必须与成片同步输出：包含**主标题 + 备选标题（含小红书 ≤20 字版）**、**分平台精准话题标签**——明确限制**抖音 ≤5 个话题、快手 ≤4 个话题**、小红书/B站标签、简短简介/来源说明、**本期 BGM 曲目记录**、**下期埋钩待填**（结尾为下期埋钩型时记录待填问题与建议赛道，非埋钩型写 `无`）、**勾选平台「AI 生成」声明提醒**，以及**多平台同步分发禁用“独家/首发”提醒**；同步记录 `en.srt` 路径）
      - 中间工作产物暂存同目录供 Stage 6/调试核验，Stage 6 完成后由 Stage 7 清理。
 
-### Stage 6 & Stage 7 合并收尾：多平台并行发布与自动清理 (`video-publisher` · `gemini-4-hydrogen-medium`)
+### Stage 6 & Stage 7 合并收尾：多平台并行发布与自动清理 (`video-publisher` · `gemini-4-helium-medium`)
 - **前置门禁**：仅在 Stage 5B 视频终审明确 **`PASS`** 后触发；未通过质检严禁进入本阶段。
-- **并行调度与顺手清理规则（省主控唤醒轮次）**：由主控通过 `swarm(action="add", name="video-publisher", model="gemini-4-hydrogen-medium", ...)` 调度，针对同一份已归档成片（`video-{HHMM}.mp4`）与发布清单（`video-{HHMM}.md`），**并行**触发各平台独立发布 Skill（互不阻塞；单个平台失败或未授权不影响其他平台继续发布），全部上传完毕后由 `video-publisher` 将发布状态/链接回写进 `video-{HHMM}.md` 并**顺手完成下述 Stage 7 工作目录与临时产物清理**，最后将完整汇总回传 `@coordinator` 呈报用户：
+- **并行调度与顺手清理规则（省主控唤醒轮次）**：由主控通过 `swarm(action="add", name="video-publisher", model="gemini-4-helium-medium", ...)` 调度，针对同一份已归档成片（`video-{HHMM}.mp4`）与发布清单（`video-{HHMM}.md`），**并行**触发各平台独立发布 Skill（互不阻塞；单个平台失败或未授权不影响其他平台继续发布），全部上传完毕后由 `video-publisher` 将发布状态/链接回写进 `video-{HHMM}.md` 并**顺手完成下述 Stage 7 工作目录与临时产物清理**，最后将完整汇总回传 `@coordinator` 呈报用户：
   1. **YouTube**：调用 **`publish-youtube-video`** Skill（[SKILL.md](file:///Users/caozhaorui/.gemini/config/skills/publish-youtube-video/SKILL.md)）自动发布至 YouTube Shorts。
   2. **抖音（Douyin）**：调用 **`publish-douyin-video`** Skill（[SKILL.md](file:///Users/caozhaorui/.gemini/config/skills/publish-douyin-video/SKILL.md)）通过 `social-auto-upload` 全自动发布至抖音（自动附加 `≤5` 话题与「内容由AI生成」自主声明）。
   3. **百家号（Baijiahao）**：调用 **`publish-baijiahao-video`** Skill（[SKILL.md](file:///Users/caozhaorui/.gemini/config/skills/publish-baijiahao-video/SKILL.md)）通过 `social-auto-upload` 全自动发布至百家号（自动生成 16:9 横版模糊衬底封面、附加 `≤5` 标签、合集 `科技观察哨` 与「含AI生成内容」声明）。

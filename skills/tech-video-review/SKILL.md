@@ -1,6 +1,6 @@
 ---
 name: tech-video-review
-description: Two-stage video QC reviewer skill for short vertical tech videos. Stage 5A (visual-qa-reviewer, Gemini 4 Neon High or fallback Neon Medium / Hydrogen High) performs single-shot multi-image inspection of preview/manifest.json + all PNG keyframes before full render and returns structured PASS/FAIL JSON by sceneId. Stage 5B (stateless video-reviewer, Gemini 4 Hydrogen High; 600s timer logs duration without interrupting if still working, fallback to stateless Hydrogen Medium only on high error/stall/tight pool) verifies final MP4 via FFmpeg/ffprobe, qc_check.sh (supporting storyboard-{HHMM}.json / voice_meta.json, 0~0.5s cold-open zero dead-air >= -22 dB, Zone 2 main-stage freezedetect d=2.0, 360x640 contact_sheet.jpg, and scene_summary.txt), representative frame_*.jpg, -14 LUFS loudness, AI/polyphone audio listening, external en.srt (UTF-8 no BOM), elastic 30-55s / <=60s (150-240 chars, <=290 deep-mechanism flex, 4.2-5.8 chars/s), and <=2.0s anti-static multi-beat checks.
+description: Two-stage video QC reviewer skill for short vertical tech videos. Stage 5A (visual-qa-reviewer, Gemini 4 Neon High or fallback Neon Medium / Helium High) performs single-shot multi-image inspection of preview/manifest.json + all PNG keyframes before full render and returns structured PASS/FAIL JSON by sceneId. Stage 5B (stateless video-reviewer, Gemini 4 Helium High; 600s timer logs duration without interrupting if still working, fallback to stateless Helium Medium only on high error/stall/tight pool) verifies final MP4 via FFmpeg/ffprobe, qc_check.sh (supporting storyboard-{HHMM}.json / voice_meta.json, 0~0.5s cold-open zero dead-air >= -22 dB, Zone 2 main-stage freezedetect d=2.0, 360x640 contact_sheet.jpg, and scene_summary.txt), representative frame_*.jpg, -14 LUFS loudness, AI/polyphone audio listening, external en.srt (UTF-8 no BOM), elastic 30-55s / <=60s (150-240 chars, <=290 deep-mechanism flex, 4.2-5.8 chars/s), and <=2.0s anti-static multi-beat checks.
 ---
 
 # 短视频成品双段质检审核员工作流 (Two-Stage Video QC Review Skill)
@@ -13,8 +13,8 @@ description: Two-stage video QC reviewer skill for short vertical tech videos. S
 
 | 质检阶段 | 角色名 | 主力显式 Model ID | 降级与会话隔离硬开关 |
 | :--- | :--- | :--- | :--- |
-| **Stage 5A（渲染前静帧快审）** | `visual-qa-reviewer` | `gemini-4-neon-high` | • **硬开关 4（合并池降级）**：Gemini 合并池水位紧张或 Neon 限流报错时，降级 `gemini-4-neon-medium` 或 `gemini-4-hydrogen-high`<br>• **硬开关 3（强制单次多图合审）**：严禁按幕循环单张调用，必须把 `preview/manifest.json` + 全部 PNG 放进**同一轮请求**一次性合审<br>• **硬开关 2（熔断上限）**：`FAIL` 按 `sceneId` 局部打回 Stage 4B 最多 **2 次**，超限停机交人工 |
-| **Stage 5B（成片交付终审）** | `video-reviewer` | `gemini-4-hydrogen-high` | • **硬开关 4（耗时记录与合并池降级）**：第一道异构视觉审美已由 5A（`neon-high`）把关，5B 主打命令行检测 + 听音 + 时序总览；**600 秒计时器到点仅记录实际耗时、不中断正常 `working` 中的审片（仅在 `high` 明确报错/确认停滞或合并池水位紧张时，降级独立无状态 `gemini-4-hydrogen-medium`）**<br>• **硬开关 6（强制无状态隔离）**：必须**新开完全独立的干净会话（严禁复用或 `fork` Stage 4B `video-producer`）**，传成片 MP4（仅 CLI）、`master_audio.mp3`、`qc_frames-{HHMM}/scene_summary.txt`（避免首轮盲读上千行完整 `storyboard` JSON）、`360×640` 拼图 `contact_sheet.jpg`、`intro_02s.jpg` 与 2~3 张代表性原尺寸 `frame_*.jpg`，消除自审盲区并防漏审小字 |
+| **Stage 5A（渲染前静帧快审）** | `visual-qa-reviewer` | `gemini-4-neon-high` | • **硬开关 4（合并池降级）**：Gemini 合并池水位紧张或 Neon 限流报错时，降级 `gemini-4-neon-medium` 或 `gemini-4-helium-high`<br>• **硬开关 3（强制单次多图合审）**：严禁按幕循环单张调用，必须把 `preview/manifest.json` + 全部 PNG 放进**同一轮请求**一次性合审<br>• **硬开关 2（熔断上限）**：`FAIL` 按 `sceneId` 局部打回 Stage 4B 最多 **2 次**，超限停机交人工 |
+| **Stage 5B（成片交付终审）** | `video-reviewer` | `gemini-4-helium-high` | • **硬开关 4（耗时记录与合并池降级）**：第一道异构视觉审美已由 5A（`neon-high`）把关，5B 主打命令行检测 + 听音 + 时序总览；**600 秒计时器到点仅记录实际耗时、不中断正常 `working` 中的审片（仅在 `high` 明确报错/确认停滞或合并池水位紧张时，降级独立无状态 `gemini-4-helium-medium`）**<br>• **硬开关 6（强制无状态隔离）**：必须**新开完全独立的干净会话（严禁复用或 `fork` Stage 4B `video-producer`）**，传成片 MP4（仅 CLI）、`master_audio.mp3`、`qc_frames-{HHMM}/scene_summary.txt`（避免首轮盲读上千行完整 `storyboard` JSON）、`360×640` 拼图 `contact_sheet.jpg`、`intro_02s.jpg` 与 2~3 张代表性原尺寸 `frame_*.jpg`，消除自审盲区并防漏审小字 |
 
 ---
 
@@ -75,12 +75,12 @@ description: Two-stage video QC reviewer skill for short vertical tech videos. S
 
 ---
 
-## 三、 Stage 5B：成片交付终审 (`video-reviewer` · 无状态 `gemini-4-hydrogen-high`)
+## 三、 Stage 5B：成片交付终审 (`video-reviewer` · 无状态 `gemini-4-helium-high`)
 
 **触发时机**：Stage 5A `PASS` 且 Stage 4B 完成完整 `remotion render` 与 `qc_check.sh` 之后。
 
 ### 1. 强制无状态隔离与防漏审 3 项补强（硬开关 6）
-- 主控必须**新开完全独立、不继承 Stage 4B `video-producer` 任何上下文的干净会话（严禁复用或 `fork` `video-producer`）**，通过 `swarm(action="add", name="video-reviewer", model="gemini-4-hydrogen-high", ...)` 显式锁定 `gemini-4-hydrogen-high` 执行终审（第一道跨家族视觉把关已由 Stage 5A `gemini-4-neon-high` 完成；**600 秒计时器到点仅记录实际耗时与状态、不中断仍在 `working` 的实例，仅当 `high` 明确报错/确认停滞或合并池水位紧张时才降级独立无状态 `gemini-4-hydrogen-medium`**）；
+- 主控必须**新开完全独立、不继承 Stage 4B `video-producer` 任何上下文的干净会话（严禁复用或 `fork` `video-producer`）**，通过 `swarm(action="add", name="video-reviewer", model="gemini-4-helium-high", ...)` 显式锁定 `gemini-4-helium-high` 执行终审（第一道跨家族视觉把关已由 Stage 5A `gemini-4-neon-high` 完成；**600 秒计时器到点仅记录实际耗时与状态、不中断仍在 `working` 的实例，仅当 `high` 明确报错/确认停滞或合并池水位紧张时才降级独立无状态 `gemini-4-helium-medium`**）；
 - **仅传入（防长 JSON/源码拖垮推理，同时堵住小字/音画对齐盲区）**：
   - 成片 `video-{HHMM}.mp4`（仅供 `ffprobe`/`ffmpeg` 与 `qc_check.sh` 命令行检测，**严禁对 `.mp4` 调用 `read_file`，亦严禁读取 `qc_check.sh` 或 `.tsx` 源码**）；
   - 轻量混音轨 `audio-{HHMM}/master_audio.mp3`（供 `read_file` 试听）；

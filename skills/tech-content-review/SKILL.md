@@ -1,14 +1,14 @@
 ---
 name: tech-content-review
-description: Shared editorial review gate skill for both tech articles and short-video voiceover scripts. Use to audit article drafts via stateless single-turn multi-image bundle review with Gemini 4 Neon High (`gemini-4-neon-high`, falling back to stateless `gemini-4-neon-medium` / `gemini-4-hydrogen-medium` under merged Gemini quota tightening, or `gemini-4-argon-high` on Neon-only transient errors), and video scripts via stateless single-turn review with Claude Opus 5.5 (High) (falling back to `gemini-4-carbon-high` only after both weekly and 5h Claude quotas are exhausted, or `gemini-4-carbon-medium` / stateless `gemini-4-hydrogen-high` under merged Gemini quota tightening) after `script_lint.py` exits 0.
+description: Shared editorial review gate skill for both tech articles and short-video voiceover scripts. Use to audit article drafts via stateless single-turn multi-image bundle review with Gemini 4 Neon High (`gemini-4-neon-high`, falling back to stateless `gemini-4-neon-medium` / `gemini-4-helium-medium` under merged Gemini quota tightening, or `gemini-4-argon-high` on Neon-only transient errors), and video scripts via stateless single-turn review with Claude Opus 5.5 (High) (falling back to `gemini-4-carbon-high` only after both weekly and 5h Claude quotas are exhausted, or `gemini-4-carbon-medium` / stateless `gemini-4-helium-high` under merged Gemini quota tightening) after `script_lint.py` exits 0.
 ---
 
 # 科技内容专职审核官工作流 (Shared Content Review Skill)
 
 本 Skill 为**图文文章任务**、**口播视频文案任务**与**分镜语义前置复审**共同调用的独立审核门禁（模型路由严格隔离，互不影响）：
-- **图文文章 (`mode: article`)**：严禁占用 Claude 池；固定由 **`gemini-4-neon-high` (Gemini 4 Neon High)** 执行**无状态单次打包合审**（因 Gemini 全系共享同一额度池，额度紧张或高档限流时降级为独立无状态 `gemini-4-neon-medium` / `gemini-4-hydrogen-medium`；仅 Neon 模型本身瞬时故障时可改用 `gemini-4-argon-high`）。
+- **图文文章 (`mode: article`)**：严禁占用 Claude 池；固定由 **`gemini-4-neon-high` (Gemini 4 Neon High)** 执行**无状态单次打包合审**（因 Gemini 全系共享同一额度池，额度紧张或高档限流时降级为独立无状态 `gemini-4-neon-medium` / `gemini-4-helium-medium`；仅 Neon 模型本身瞬时故障时可改用 `gemini-4-argon-high`）。
 - **口播视频文案 (`mode: video-script`)**：全链路唯一默认占用 Claude 池的节点——默认由 **Claude Opus 5.5 (High)** (`claude-opus-5-5-high`) 担任**无状态**独立审核官执行严苛挑刺与把关；按周额度水位保护备胎路由降级。
-- **分镜语义前置复审 (`mode: storyboard`)**：Stage 4A `storyboard_lint.py` 返回 `PASS` 后、Stage 4B 音频渲染前触发，固定由独立无状态 **`gemini-4-hydrogen-high`**（合并池水位紧张或高档限流时降 `gemini-4-hydrogen-medium`）单轮通读 `storyboard-{HHMM}.json`，重点拦截脚本正则抓不到的“视觉隐喻偷懒（如用进度条敷衍具体物理现象）、4A 新编画面文案硬伤、列表高亮顺序错位与字幕高亮劈词”。
+- **分镜语义前置复审 (`mode: storyboard`)**：Stage 4A `storyboard_lint.py` 返回 `PASS` 后、Stage 4B 音频渲染前触发，固定由独立无状态 **`gemini-4-helium-high`**（合并池水位紧张或高档限流时降 `gemini-4-helium-medium`）单轮通读 `storyboard-{HHMM}.json`，重点拦截脚本正则抓不到的“视觉隐喻偷懒（如用进度条敷衍具体物理现象）、4A 新编画面文案硬伤、列表高亮顺序错位与字幕高亮劈词”。
 
 ---
 
@@ -17,18 +17,18 @@ description: Shared editorial review gate skill for both tech articles and short
 - **调用方式**：
   - `mode: article`（图文无状态单次合审）：
     1. **前置门禁**：**仅在 `script_lint.py --mode article` 返回 `PASS`（退出码 `0`）后才允许启动 `content-reviewer`**；未过脚本直接退回 Phase 2A/2B 自愈，0 审核模型浪费。
-    2. **合并池降档备胎路由**：先查 `swarm(action="models")`；默认通过 `swarm(action="add", name="content-reviewer", model="gemini-4-neon-high", ...)` 启动；由于 Gemini 全系共享同一配额池，不再假定换用 `hydrogen-high` 拥有独立额度——当池水位紧张或高档触发限流时改用**独立无状态 `gemini-4-neon-medium` / `gemini-4-hydrogen-medium`**（仅 Neon 单模型瞬时故障时可切 `gemini-4-argon-high`，严禁占用 Claude 池）。
+    2. **合并池降档备胎路由**：先查 `swarm(action="models")`；默认通过 `swarm(action="add", name="content-reviewer", model="gemini-4-neon-high", ...)` 启动；由于 Gemini 全系共享同一配额池，不再假定换用 `helium-high` 拥有独立额度——当池水位紧张或高档触发限流时改用**独立无状态 `gemini-4-neon-medium` / `gemini-4-helium-medium`**（仅 Neon 单模型瞬时故障时可切 `gemini-4-argon-high`，严禁占用 Claude 池）。
     3. **无状态单次打包合审（禁逐张读图循环）**：必须新开完全干净的独立会话（严禁 `fork` 写手会话），在**单次请求内**仅投喂《选题立项卡》核心事实与信源摘要 + 通过 Phase 3 的 `.md` + 本篇全部本地配图（数量不限，可 > 5 张），一次完成文字与全图合审，输出严格 JSON。
   - `mode: video-script`（**硬开关 4 & 5**）：
     1. **前置门禁（硬开关 5）**：**仅在 `script_lint.py` 返回 `PASS`（退出码 `0`）后才允许启动 `content-reviewer`**；若退出码为 `1`（`FAIL`），直接退回写手修正，严禁浪费高阶模型额度。
     2. **周额度/5小时额度双确认备胎路由（硬开关 4）**：主控先检查 `swarm(action="models")` 的 `quota_remaining`：
        - 主力显式路由：`claude-opus-5-5-high`（全链路唯一占用 Claude 池节点）；
        - 仅当确认 Claude **周额度与 5 小时额度均已用尽**后，才切换 **`gemini-4-carbon-high`**；
-       - 若 Gemini 合并池高水位紧张或 Carbon 高档限流，降级 **`gemini-4-carbon-medium`** 或独立无状态 **`gemini-4-hydrogen-high`**（已创建则用 `swarm(action="model", ...)` 仅在同轮缺额度时切换，新开重审保持无状态）。
+       - 若 Gemini 合并池高水位紧张或 Carbon 高档限流，降级 **`gemini-4-carbon-medium`** 或独立无状态 **`gemini-4-helium-high`**（已创建则用 `swarm(action="model", ...)` 仅在同轮缺额度时切换，新开重审保持无状态）。
     3. **无状态极简投喂（硬开关 5）**：启动 `content-reviewer` 时必须**新开完全干净的单轮上下文（严禁 `fork` 写手会话）**，**仅投喂《选题立项卡》核心核验行与 `script-{HHMM}.md` 定稿**，严禁携带 Stage 1 搜索历史或 Stage 2 废稿记录。
   - `mode: storyboard`（Stage 4A 分镜语义前置复审，**零外部依赖轻量单轮**）：
     1. **前置门禁**：仅在 `storyboard_lint.py` 返回 `PASS`（退出码 `0`）后才允许启动 `storyboard-reviewer`。
-    2. **模型与无状态隔离**：新开独立无状态会话 `swarm(action="add", name="storyboard-reviewer", model="gemini-4-hydrogen-high", ...)`（合并池水位紧张或高档限流时降 `gemini-4-hydrogen-medium`，严禁 `fork` 导演会话，严禁调用 Claude），**仅投喂 `storyboard-{HHMM}.json` 路径**（禁止读取 `.py`/`.tsx` 源码），单轮一次输出审校结论。
+    2. **模型与无状态隔离**：新开独立无状态会话 `swarm(action="add", name="storyboard-reviewer", model="gemini-4-helium-high", ...)`（合并池水位紧张或高档限流时降 `gemini-4-helium-medium`，严禁 `fork` 导演会话，严禁调用 Claude），**仅投喂 `storyboard-{HHMM}.json` 路径**（禁止读取 `.py`/`.tsx` 源码），单轮一次输出审校结论。
   - 仅在 `swarm` 不可用时回退至 `invoke_subagent` 的 `Model: "pro"`。
 - **独立性**：审核官只接收《选题立项卡》核心核验行与《初稿文本/Markdown》，不带写手先入为主的滤镜，以挑剔主编人设逐条核验。
 
@@ -104,7 +104,7 @@ description: Shared editorial review gate skill for both tech articles and short
   该工具已整合本地 [`konsheng/Sensitive-lexicon`](file:///Users/caozhaorui/workspace/medias/video-engine/lexicons/Sensitive-lexicon) 敏感词库、广告法极限词规则、`check_ai_tone.py`（9 类中文 AI 套话 + 6 类病句正则 + ≥3 处退回）、单行 ≤14 字测算、**连续 >12 个汉字无标点长句拦截**、**结尾告别套话（“下期见/留个坑/总结如下/速记清单”等）与长稿（`>=170` 字）中段 Re-hook 反转词检查**及**高危多音字/跨词粘连词组扫描**（如 `塞中间/塞进`、`夹着/夹句`、`改行`、`卡住`、`粘住`、`扎堆` 等关键误读已设为 `ERROR` 门禁，其余高危如 `一行`、`调出`、`弹出`、`重来`、`长得`、`还给`、`削弱`、`倒腾` 等输出 `WARNING`）：
   - **门禁阻断与责任前置铁律**：**文案级问题（科普生理/物理事实错误、系统设置缺平台归属、省略关键定语、反紧缩书面词、多余术语、生硬书面转场）与台词级问题（连续 >12 汉字无标点长句、跨行/助词/“数字+单位”劈断、多音字漏标、分词歧义、结尾急促无余地）必须在 Stage 3 审稿阶段 100% 拦截清零，严禁流向 Stage 4B/5B**！**仅当 `script_lint.py` 返回 `PASS`（退出码 `0`）时，才可启动 `content-reviewer`**；若返回 `FAIL`（退出码 `1`），直接判定 `REJECT` 并附报错清单打回写手修改，绝不调用 Claude/Carbon 审稿；有 `WARNINGS` 时由审核官结合上下文判断放行或补充标注。
   - **审稿输出必报 4 项硬核验摘要**：`content-reviewer` 无论 `PASS` 或 `REJECT`，在汇报中必须显式列出以下 4 项核验结论（不得仅因 lint 0 warning 跳过）：① **科普事实挑刺（Fact-Check）**；② **多平台设置与原理前提完整度（苹果/安卓归属、禁省关键定语及“点灭/护电芯”等紧缩词）**；③ **逐句 TTS 连读与断句扫雷（拦截连续 >12 汉字无标点长句并按自然气口补逗号，检查助词/动词/数字+单位有无跨行割裂）**；④ **词表外口语多音字、工具专有名词/英文缩写读音指示及“名词尾字+高频副词/助词”分词歧义扫雷**。
-  - **无状态极简投喂（禁 `fork`）**：新开完全干净的单轮上下文启动 `content-reviewer`（`claude-opus-5-5-high`；确认 Claude 周额度与 5 小时额度均用尽后切 `gemini-4-carbon-high`；合并池高水位紧张时降 `gemini-4-carbon-medium` 或独立无状态 `gemini-4-hydrogen-high`），**仅传入《选题立项卡》核心核验行与 `script-{HHMM}.md` 定稿**，严禁携带 Stage 1 搜索历史或 Stage 2 废稿记录。
+  - **无状态极简投喂（禁 `fork`）**：新开完全干净的单轮上下文启动 `content-reviewer`（`claude-opus-5-5-high`；确认 Claude 周额度与 5 小时额度均用尽后切 `gemini-4-carbon-high`；合并池高水位紧张时降 `gemini-4-carbon-medium` 或独立无状态 `gemini-4-helium-high`），**仅传入《选题立项卡》核心核验行与 `script-{HHMM}.md` 定稿**，严禁携带 Stage 1 搜索历史或 Stage 2 废稿记录。
   *(注：字数与时长规则以下方“全局最高优先级红线（事实完整度 > 视频时长）”为准，不再按固定字数硬砍口播；开头严禁“多半没坏/多半不行”。)*
 - [ ] **《选题立项卡》短视频专项核验**：
   - 确认选题归属短视频**三类高回报选题池**（池1 AI 反常识翻车现场 60% / 池2 看不见的数码硬件与系统原理 25% / 池3 48h 热点技术翻译官 15%），并已通过**两条一票否决红线**（① 能否画出“一眼懂”核心 3 秒动效，严禁“怎么开设置 / 大众手机说明书”类纯菜单操作题；② 看完有无社交货币/收藏价值）；

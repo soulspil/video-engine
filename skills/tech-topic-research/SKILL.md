@@ -6,8 +6,8 @@ description: Shared topic discovery and filtering skill for both tech articles a
 # 科技与实用AI选题调研工作流 (Shared Topic Research Skill)
 
 本 Skill 为**图文文章任务**与**口播视频任务**共同调用的标准化选题模块（严禁留空走默认模型，需按调用场景显式绑定模型）：
-- **口播短视频流水线 Stage 1（`publish-tech-video` 调用场景）**：显式绑定 **`gemini-4-hydrogen-medium`**（`topic-researcher` 节点，贯彻全局省额度路由）。
-- **图文文章流水线 Phase 1（`publish-tech-article` 调用场景）**：显式绑定 **`gemini-4-hydrogen-medium`**（或兼容由调用方显式指定模型）。
+- **口播短视频流水线 Stage 1（`publish-tech-video` 调用场景）**：显式绑定 **`gemini-4-helium-medium`**（`topic-researcher` 节点，贯彻全局省额度路由）。
+- **图文文章流水线 Phase 1（`publish-tech-article` 调用场景）**：显式绑定 **`gemini-4-helium-medium`**（或兼容由调用方显式指定模型）。
 
 ---
 
