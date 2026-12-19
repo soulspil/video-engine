@@ -351,9 +351,13 @@ def _markdown_to_editor_segments(md_text: str, md_dir: Path) -> list[tuple[str, 
             html_parts.clear()
 
     img_line_re = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)$")
+    caption_re = re.compile(r"^▲\s*(.+)$")
     cleaned_md = re.sub(r"<!--.*?-->", "", md_text, flags=re.DOTALL)
-    for raw_line in cleaned_md.splitlines():
-        line = raw_line.strip()
+    lines = cleaned_md.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        i += 1
         if not line:
             _flush_list()
             _flush_quote()
@@ -365,9 +369,19 @@ def _markdown_to_editor_segments(md_text: str, md_dir: Path) -> list[tuple[str, 
         if img_m:
             ref = img_m.group(2).strip()
             resolved = (md_dir / ref).resolve()
+            caption = ""
+            # Peek ahead (skipping optional blank lines) for a trailing '▲ ...' caption
+            j = i
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines):
+                cap_m = caption_re.match(lines[j].strip())
+                if cap_m:
+                    caption = cap_m.group(1).strip()
+                    i = j + 1
             if resolved.exists():
                 _flush_html()
-                segments.append(("image", str(resolved)))
+                segments.append(("image", f"{resolved}\n{caption}" if caption else str(resolved)))
             continue
         heading_m = re.match(r"^(#{2,4})\s+(.+)$", line)
         if heading_m:
@@ -436,7 +450,44 @@ def _paste_html_chunk(page: Page, html_chunk: str) -> None:
     page.wait_for_timeout(350)
 
 
-def _insert_editor_image(page: Page, img_path: Path) -> bool:
+def _set_editor_image_caption(page: Page, caption: str) -> None:
+    """Fill Toutiao's native image description textarea (<=50 chars) for the most recently inserted image."""
+    text = re.sub(r"^▲\s*", "", (caption or "").strip())
+    if not text:
+        return
+    text = text[:50]
+    # Patchright locators skip textarea inside <mask contenteditable="false">, so target via evaluate + mouse.
+    box = page.evaluate(
+        """() => {
+            const tas = document.querySelectorAll("div.ProseMirror textarea.pgc-img-caption-ipt");
+            const ta = tas[tas.length - 1];
+            if (!ta) return null;
+            ta.scrollIntoView({ block: "center" });
+            const r = ta.getBoundingClientRect();
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height };
+        }"""
+    )
+    if not box or box["w"] <= 0 or box["h"] <= 0:
+        return
+    page.mouse.click(box["x"], box["y"])
+    page.wait_for_timeout(150)
+    page.keyboard.insert_text(text)
+    page.wait_for_timeout(200)
+    page.evaluate(
+        """() => {
+            const tas = document.querySelectorAll("div.ProseMirror textarea.pgc-img-caption-ipt");
+            const ta = tas[tas.length - 1];
+            if (!ta) return;
+            ta.dispatchEvent(new Event("input", { bubbles: true }));
+            ta.dispatchEvent(new Event("change", { bubbles: true }));
+            ta.blur();
+        }"""
+    )
+    page.wait_for_timeout(300)
+    _focus_editor_end(page)
+
+
+def _insert_editor_image(page: Page, img_path: Path, caption: str = "") -> bool:
     """Upload and insert one local image into ProseMirror via the toolbar image drawer."""
     _focus_editor_end(page)
     before_count = page.locator("div.ProseMirror img").count()
@@ -457,7 +508,10 @@ def _insert_editor_image(page: Page, img_path: Path) -> bool:
             break
         page.wait_for_timeout(400)
     page.wait_for_timeout(500)
-    return page.locator("div.ProseMirror img").count() > before_count
+    inserted = page.locator("div.ProseMirror img").count() > before_count
+    if inserted and caption:
+        _set_editor_image_caption(page, caption)
+    return inserted
 
 
 def _collect_error_toasts(page: Page) -> list[str]:
@@ -882,13 +936,17 @@ def publish_from_markdown(
                 if kind == "html":
                     _paste_html_chunk(page, payload)
                 elif kind == "image":
-                    if _insert_editor_image(page, Path(payload)):
+                    if "\n" in payload:
+                        img_str, caption = payload.split("\n", 1)
+                    else:
+                        img_str, caption = payload, ""
+                    if _insert_editor_image(page, Path(img_str), caption=caption):
                         uploaded_images += 1
                     else:
                         return {
                             "status": "IMAGE_UPLOAD_FAILED",
                             "url": page.url,
-                            "message": f"正文图片上传失败：{payload}",
+                            "message": f"正文图片上传失败：{img_str}",
                         }
 
             page.wait_for_timeout(1500)
