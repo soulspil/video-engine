@@ -339,6 +339,8 @@ HIGH_RISK_POLYPHONES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"削[减弱皮]|剥削"), "「削」易误读 xiāo/xuē，建议标注 {削|xuē|薛} 或 {削|xiāo|消}"),
     (re.compile(r"倒[腾手贴挂立]|倒[是来]"), "「倒」易误读 dǎo/dào，建议确认读音并标注 {倒|dǎo|岛} 或 {倒|dào|到}"),
     (re.compile(r"差[不点别远]|参差|出差"), "「差」易误读 chà/chā/chāi/cī，建议标注 {差|chà|岔}、{差|chā|叉} 或 {差|chāi|拆}"),
+    (re.compile(r"扫描全能王"), "工具专有名词「扫描全能王」易被 TTS 拆词停顿为「扫描 / 全能王」，写稿时请给出连读/断句指示（如 {扫描全能王|sǎo miáo quán néng wáng|，扫描全能王} 或前后加逗号隔开前序动词）"),
+    (re.compile(r"(?<![A-Za-z])(?:WPS|OCR|PDF|NAS|SSH|URL|VPN)(?![A-Za-z])"), "英文缩写易被 TTS 怪读或吞音，写稿时请用 {原词|字母读法|TTS替字} 给出读音指示（如 {WPS|w p s|达不溜P S}、{OCR|o c r|O C R}）"),
 ]
 
 PUNCT_RE = re.compile(r"[，。！？、；：“”‘’（）()《》【】\[\]—…·,.;:!?\"'\s-]")
