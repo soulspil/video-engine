@@ -95,6 +95,19 @@ def _strip_inline_plain(text: str) -> str:
     return cleaned.strip()
 
 
+def _fit_baijiahao_caption(caption: str, alt: str, limit: int = 18) -> str:
+    """Pick a <=18-char native Baijiahao image caption: prefer short ▲ caption, else alt text."""
+    cap = re.sub(r"^▲\s*", "", (caption or "").strip())
+    alt_txt = (alt or "").strip()
+    if cap and len(cap) <= limit:
+        return cap
+    if alt_txt and len(alt_txt) <= limit:
+        return alt_txt
+    if alt_txt:
+        return alt_txt[:limit]
+    return cap[:limit]
+
+
 def parse_article_for_baijiahao(
     md_path: Path,
     title_override: str = "",
@@ -156,10 +169,15 @@ def parse_article_for_baijiahao(
             segments.append(("html", "".join(html_parts)))
             html_parts.clear()
 
-    for idx, raw_line in enumerate(lines):
-        if idx == h1_idx:
+    caption_re = re.compile(r"^▲\s*(.+)$")
+    idx = 0
+    while idx < len(lines):
+        raw_line = lines[idx]
+        cur_idx = idx
+        idx += 1
+        if cur_idx == h1_idx:
             continue
-        if idx == tags_line_idx and not keep_hashtags:
+        if cur_idx == tags_line_idx and not keep_hashtags:
             continue
         line = raw_line.strip()
         if not line:
@@ -169,16 +187,28 @@ def parse_article_for_baijiahao(
 
         img_m = IMAGE_MD_RE.match(line)
         if img_m:
+            alt_text = img_m.group(1).strip()
             ref = img_m.group(2).strip()
+            raw_caption = ""
+            # Peek ahead (skipping optional blank lines) for a trailing '▲ ...' caption
+            j = idx
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines):
+                cap_m = caption_re.match(lines[j].strip())
+                if cap_m:
+                    raw_caption = cap_m.group(1).strip()
+                    idx = j + 1
             if ref.startswith(("http://", "https://", "data:")):
                 continue
             resolved = (md_dir / ref).resolve()
             if not resolved.is_file():
                 missing_images.append(ref)
                 continue
+            short_caption = _fit_baijiahao_caption(raw_caption, alt_text, limit=18)
             _flush_html()
             image_paths.append(resolved)
-            segments.append(("image", str(resolved)))
+            segments.append(("image", f"{resolved}\n{short_caption}" if short_caption else str(resolved)))
             continue
 
         heading_m = HEADING_RE.match(line)
@@ -402,7 +432,40 @@ def _insert_html_chunk(page, ed_frame, html_chunk: str) -> None:
     page.wait_for_timeout(350)
 
 
-def _insert_body_image(page, ed_frame, img_path: str) -> bool:
+def _set_body_image_caption(page, ed_frame, caption: str) -> None:
+    """Write a <=18-char caption into Baijiahao UEditor's native p.bjh-image-caption field."""
+    text = (caption or "").strip()[:18]
+    if not text:
+        return
+    filled = ed_frame.evaluate(
+        """(capText) => {
+            const containers = document.querySelectorAll("p.bjh-image-container");
+            const cont = containers[containers.length - 1];
+            if (!cont) return false;
+            const cid = cont.getAttribute("data-bjh-caption-id");
+            const capEl = cid
+                ? document.querySelector(`p.bjh-image-caption[data-bjh-caption-for="${cid}"]`)
+                : cont.nextElementSibling;
+            if (!capEl || !capEl.classList.contains("bjh-image-caption")) return false;
+            capEl.scrollIntoView({ block: "center" });
+            capEl.classList.remove("ue_t");
+            capEl.textContent = capText;
+            capEl.setAttribute("data-bjh-caption-text", capText);
+            if (document.body) {
+                document.body.dispatchEvent(new Event("input", { bubbles: true }));
+                document.body.dispatchEvent(new Event("keyup", { bubbles: true }));
+            }
+            return capEl.textContent === capText;
+        }""",
+        text,
+    )
+    if filled:
+        print(f"     图注: {text}", flush=True)
+    page.wait_for_timeout(200)
+    _focus_editor_end(ed_frame)
+
+
+def _insert_body_image(page, ed_frame, img_path: str, caption: str = "") -> bool:
     """Insert a local image into Baijiahao UEditor via .edui-for-insertimage modal."""
     print(f"  -> 插入正文图片: {Path(img_path).name}", flush=True)
     _focus_editor_end(ed_frame)
@@ -443,8 +506,11 @@ def _insert_body_image(page, ed_frame, img_path: str) -> bool:
 
     page.wait_for_timeout(600)
     after_count = ed_frame.locator("img").count()
+    inserted = after_count > before_count
+    if inserted and caption:
+        _set_body_image_caption(page, ed_frame, caption)
     _focus_editor_end(ed_frame)
-    return after_count > before_count
+    return inserted
 
 
 def _upload_covers(page, cover_mode: str, cover_paths: list[str]) -> int:
@@ -654,10 +720,14 @@ def run_browser_publish(payload: dict[str, Any]) -> int:
                 if kind == "html":
                     _insert_html_chunk(page, ed_frame, value)
                 elif kind == "image":
-                    if _insert_body_image(page, ed_frame, value):
+                    if "\n" in value:
+                        img_str, caption = value.split("\n", 1)
+                    else:
+                        img_str, caption = value, ""
+                    if _insert_body_image(page, ed_frame, img_str, caption=caption):
                         result["inserted_body_images"] += 1
                     else:
-                        raise RuntimeError(f"正文插图上传失败: {value}")
+                        raise RuntimeError(f"正文插图上传失败: {img_str}")
 
             # 3. Cover image(s)
             result["uploaded_covers"] = _upload_covers(page, cover_mode, cover_paths)
@@ -688,7 +758,18 @@ def run_browser_publish(payload: dict[str, Any]) -> int:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
                 return 0
 
-            # 6. Publish
+            # 6. Persist draft once before publishing so Baijiahao commits all UEditor images & captions
+            pre_draft_btn = page.locator('button:has-text("存草稿")').first
+            if pre_draft_btn.count() > 0:
+                try:
+                    pre_draft_btn.scroll_into_view_if_needed(timeout=5000)
+                    pre_draft_btn.click(timeout=5000)
+                    page.wait_for_timeout(2500)
+                    print("  -> 已预存草稿以固化正文图片与图注", flush=True)
+                except Exception as exc:
+                    print(f"  -> 预存草稿跳过: {exc}", flush=True)
+
+            # 7. Publish
             pub_btn = page.locator('[data-testid="publish-btn"]').first
             if pub_btn.count() == 0:
                 pub_btn = page.locator('button:text-is("发布")').first
