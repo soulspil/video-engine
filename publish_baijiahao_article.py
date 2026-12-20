@@ -95,17 +95,50 @@ def _strip_inline_plain(text: str) -> str:
     return cleaned.strip()
 
 
+def _clean_baijiahao_caption_text(text: str) -> str:
+    """Remove trailing boilerplate words like '实景'/'实拍' and parenthetical notes."""
+    s = re.sub(r"^▲\s*", "", (text or "").strip())
+    s = re.sub(r"（[^）]*）|\([^)]*\)", "", s).strip()
+    s = re.sub(r"(?:的)?(?:桌面)?(?:实景|实拍)(?:图|照片)?$", "", s).strip()
+    s = re.sub(r"[的，、；：。,.]+$", "", s).strip()
+    return s
+
+
+def _shorten_without_truncating(text: str, limit: int) -> str:
+    """Shorten a caption at natural clause boundaries without ever chopping mid-word."""
+    cleaned = _clean_baijiahao_caption_text(text)
+    if not cleaned:
+        return ""
+    if len(cleaned) <= limit:
+        return cleaned
+    # Try first complete clause separated by Chinese punctuation
+    for sep in ("，", "；", "。", "：", "—", "|"):
+        if sep in cleaned:
+            head = cleaned.split(sep, 1)[0].strip()
+            if 4 <= len(head) <= limit:
+                return head
+    # Try dropping leading filler phrases like "在..." or "使用..."
+    trimmed = re.sub(r"^(?:使用|在|不同数量|年底|用)", "", cleaned).strip()
+    if 4 <= len(trimmed) <= limit:
+        return trimmed
+    # Never hard-slice mid-word; return empty so caller falls back or skips caption safely
+    print(f"     [WARN] 图注超过 {limit} 字且无法无损断句，跳过自动截断: {cleaned}", flush=True)
+    return ""
+
+
 def _fit_baijiahao_caption(caption: str, alt: str, limit: int = 18) -> str:
-    """Pick a <=18-char native Baijiahao image caption: prefer short ▲ caption, else alt text."""
-    cap = re.sub(r"^▲\s*", "", (caption or "").strip())
-    alt_txt = (alt or "").strip()
-    if cap and len(cap) <= limit:
-        return cap
-    if alt_txt and len(alt_txt) <= limit:
-        return alt_txt
-    if alt_txt:
-        return alt_txt[:limit]
-    return cap[:limit]
+    """Pick a <=18-char native Baijiahao image caption: strip '实景' and never chop mid-word."""
+    cap_clean = _clean_baijiahao_caption_text(caption)
+    alt_clean = _clean_baijiahao_caption_text(alt)
+    if cap_clean and len(cap_clean) <= limit:
+        return cap_clean
+    if alt_clean and len(alt_clean) <= limit:
+        return alt_clean
+    for candidate in (alt_clean, cap_clean):
+        shortened = _shorten_without_truncating(candidate, limit)
+        if shortened:
+            return shortened
+    return ""
 
 
 def parse_article_for_baijiahao(
