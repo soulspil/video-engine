@@ -163,10 +163,14 @@ def parse_article_md(md_path: Path) -> dict:
         else:
             missing_images.append(ref)
 
+    cleaned_text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
+    has_captions = bool(re.search(r"(?m)^▲\s+.+$", cleaned_text))
+
     return {
         "title": title,
         "local_images": local_images,
         "missing_images": missing_images,
+        "has_captions": has_captions,
     }
 
 
@@ -295,6 +299,13 @@ def main() -> int:
 
     platforms = [p.strip().lower() for p in args.platforms.split(",") if p.strip()]
 
+    use_direct_playwright = args.direct_playwright or (
+        not args.draft_url
+        and not args.skip_finalize
+        and platforms == ["toutiao"]
+        and meta.get("has_captions", False)
+    )
+
     outcome: dict = {"status": "SKIPPED_NO_EXTENSION", "results": {}, "urls": {}}
     if args.draft_url:
         outcome = {
@@ -302,8 +313,20 @@ def main() -> int:
             "results": {"toutiao": "draft"},
             "urls": {"toutiao": args.draft_url},
         }
-    elif args.direct_playwright:
-        print("使用 Playwright 直连通道新建图文并发布...")
+    elif use_direct_playwright:
+        if args.direct_playwright:
+            print("使用 Playwright 直连通道新建图文并发布...")
+        else:
+            print("检测到正文含 ▲ 图注，自动使用 Playwright 直连通道写入头条原生图片描述框...")
+        if args.dry_run:
+            print(json.dumps({
+                "status": "DRY_RUN",
+                "channel": "direct_playwright",
+                "title": title,
+                "images": len(meta["local_images"]),
+                "has_captions": meta.get("has_captions", False),
+            }, ensure_ascii=False))
+            return 0
     else:
         token = resolve_token(args.token)
         has_cli = Path(WECHATSYNC_BIN).exists()
@@ -390,12 +413,12 @@ def main() -> int:
         not args.skip_finalize
         and not args.draft_url
         and "toutiao" in platforms
-        and (args.direct_playwright or need_direct_fallback or outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED"))
+        and (use_direct_playwright or need_direct_fallback or outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED"))
         and not (finalize_result and finalize_result.get("status") in ("PUBLISHED", "DRAFT_FINALIZED", "LOGIN_REQUIRED"))
     ):
         if need_direct_fallback:
             print("\nWechatsync 草稿补封面发布失败，自动切换 Playwright 直连新建兜底发布...")
-        elif outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED") and not args.direct_playwright:
+        elif outcome["status"] in ("SKIPPED_NO_EXTENSION", "FAILED") and not use_direct_playwright:
             print(f"\nWechatsync 状态为 {outcome['status']}，自动启动 Playwright 直连兜底发布...")
         finalize_result = toutiao_finalize.publish_from_markdown(
             md_path=md_path,
