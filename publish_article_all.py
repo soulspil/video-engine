@@ -24,7 +24,7 @@ PYTHON_BIN = sys.executable
 PLATFORM_SPECS = [
     ("toutiao", ENGINE_DIR / "publish_toutiao.py", "toutiao-synced-{stem}.json"),
     ("youtube", ENGINE_DIR / "publish_youtube_post.py", "youtube-post-{stem}.json"),
-    ("douyin", ENGINE_DIR / "publish_douyin_article.py", "douyin-{stem}.json"),
+    ("douyin", ENGINE_DIR / "publish_douyin_note.py", "douyin-{stem}.json"),
     ("baijiahao", ENGINE_DIR / "publish_baijiahao_article.py", "baijiahao-{stem}.json"),
     ("xiaohongshu", ENGINE_DIR / "publish_xiaohongshu_article.py", "xiaohongshu-{stem}.json"),
 ]
