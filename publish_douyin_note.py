@@ -22,11 +22,48 @@ SAU_DIR = ENGINE_DIR / "social-auto-upload"
 SAU_BIN = SAU_DIR / ".venv" / "bin" / "sau"
 SAU_PYTHON = SAU_DIR / ".venv" / "bin" / "python3"
 DEFAULT_ACCOUNT = "default"
+DEFAULT_BGM_TAB = "热门榜"
+DEFAULT_DECLARATION = "内容由AI生成"
+DEFAULT_COLLECTION = "科技观察哨"
+DEFAULT_ALLOW_SAVE = False
 MAX_TITLE_CHARS = 20  # Douyin Note (图文) hard title limit is 20 chars
 MAX_TOTAL_DESC_CHARS = 980  # Douyin Note hard limit is 1000 chars including hashtags
 MAX_TAGS = 5
 MAX_CARDS = 35  # Douyin Note supports up to 35 images per post
 AI_DISCLOSURE_LINE = "注：本文含 AI 生成内容，仅供参考。"
+
+DOUYIN_NOTE_RUNNER = (
+    "import asyncio, json, sys\n"
+    "from datetime import datetime\n"
+    "from uploader.douyin_uploader.main import DouYinNote, DOUYIN_PUBLISH_STRATEGY_IMMEDIATE, DOUYIN_PUBLISH_STRATEGY_SCHEDULED\n"
+    "cfg = json.loads(open(sys.argv[1], encoding='utf-8').read())\n"
+    "sched = cfg.get('schedule') or ''\n"
+    "if sched:\n"
+    "    pub_date = datetime.strptime(sched, '%Y-%m-%d %H:%M')\n"
+    "    strategy = DOUYIN_PUBLISH_STRATEGY_SCHEDULED\n"
+    "else:\n"
+    "    pub_date = 0\n"
+    "    strategy = DOUYIN_PUBLISH_STRATEGY_IMMEDIATE\n"
+    "note = DouYinNote(\n"
+    "    image_paths=cfg['images'],\n"
+    "    note=cfg['note'],\n"
+    "    tags=cfg['tags'],\n"
+    "    publish_date=pub_date,\n"
+    "    account_file=cfg['account_file'],\n"
+    "    title=cfg['title'],\n"
+    "    publish_strategy=strategy,\n"
+    "    debug=cfg.get('debug', False),\n"
+    "    headless=cfg.get('headless', True),\n"
+    "    bgm=cfg.get('bgm', ''),\n"
+    "    bgm_tab=cfg.get('bgm_tab', ''),\n"
+    "    bgm_rank=cfg.get('bgm_rank', 0),\n"
+    "    declaration=cfg.get('declaration', ''),\n"
+    "    collection_name=cfg.get('collection_name', ''),\n"
+    "    hotspot_keywords=cfg.get('hotspot_keywords', []),\n"
+    "    allow_save=cfg.get('allow_save'),\n"
+    ")\n"
+    "asyncio.run(note.douyin_upload_note())\n"
+)
 
 
 def _strip_inline_plain(text: str) -> str:
@@ -174,7 +211,14 @@ def main() -> int:
     parser.add_argument("--account", default=DEFAULT_ACCOUNT, help=f"Douyin account alias (default: {DEFAULT_ACCOUNT})")
     parser.add_argument("--title", default="", help="Override Douyin note title (<=30 chars)")
     parser.add_argument("--note", default="", help="Override Douyin plain-text note body")
-    parser.add_argument("--bgm", default="", help="Optional BGM music name to search and select")
+    parser.add_argument("--bgm", default="", help="Optional exact BGM music name to search (overrides --bgm-tab).")
+    parser.add_argument("--bgm-tab", default=DEFAULT_BGM_TAB, help=f"Music tab for auto-pick top 1..3 (default: {DEFAULT_BGM_TAB}).")
+    parser.add_argument("--bgm-rank", type=int, default=0, help="Exact rank 1..3 inside --bgm-tab (0 = random 1..3).")
+    parser.add_argument("--no-bgm", action="store_true", help="Disable background music selection.")
+    parser.add_argument("--declaration", default=DEFAULT_DECLARATION, help=f"Self declaration option (default: {DEFAULT_DECLARATION}).")
+    parser.add_argument("--collection", default=DEFAULT_COLLECTION, help=f"Collection name to join (default: {DEFAULT_COLLECTION}).")
+    parser.add_argument("--hotspot-keywords", default="", help="Comma-separated hotspot keywords (defaults to article tags).")
+    parser.add_argument("--allow-save", action="store_true", default=DEFAULT_ALLOW_SAVE, help="Allow viewers to save images (default: False = 不允许).")
     parser.add_argument("--theme", choices=("warm", "dark"), default="warm", help="3:4 card visual theme")
     parser.add_argument("--max-cards", type=int, default=MAX_CARDS, help=f"Max 3:4 cards to render (default: {MAX_CARDS})")
     parser.add_argument("--cards-dir", type=Path, default=None, help="Existing PNG card dir (skip re-render if provided)")
@@ -239,6 +283,12 @@ def main() -> int:
     if len(cards) > MAX_CARDS:
         cards = cards[:MAX_CARDS]
 
+    bgm_tab = "" if (args.no_bgm or args.bgm.strip()) else args.bgm_tab.strip()
+    bgm_rank = max(0, min(3, args.bgm_rank))
+    if args.hotspot_keywords.strip():
+        hotspot_keywords = [k.strip() for k in args.hotspot_keywords.split(",") if k.strip()]
+    else:
+        hotspot_keywords = list(meta["tags"])
     snap_path = md_path.parent / f"douyin-{md_path.stem}.json"
     if args.dry_run:
         print(json.dumps({
@@ -256,6 +306,12 @@ def main() -> int:
             "cards_dir": card_info["out_dir"],
             "cards": cards,
             "bgm": args.bgm or None,
+            "bgm_tab": bgm_tab or None,
+            "bgm_rank": bgm_rank if bgm_tab else None,
+            "declaration": args.declaration or None,
+            "collection": args.collection or None,
+            "hotspot_keywords": hotspot_keywords,
+            "allow_save": args.allow_save,
         }, ensure_ascii=False, indent=2))
         return 0
 
@@ -275,35 +331,30 @@ def main() -> int:
             print(json.dumps(payload, ensure_ascii=False))
             return 2
 
-    tmp_note_path: Path | None = None
+    tmp_cfg_path: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
-            tf.write(meta["note"])
-            tmp_note_path = Path(tf.name)
+        cfg = {
+            "account_file": str(_resolve_cookie_file(args.account)),
+            "images": cards,
+            "title": meta["title"],
+            "note": meta["note"],
+            "tags": meta["tags"],
+            "schedule": args.schedule.strip(),
+            "debug": args.debug,
+            "headless": args.headless,
+            "bgm": "" if args.no_bgm else args.bgm.strip(),
+            "bgm_tab": bgm_tab,
+            "bgm_rank": bgm_rank,
+            "declaration": args.declaration.strip(),
+            "collection_name": args.collection.strip(),
+            "hotspot_keywords": hotspot_keywords,
+            "allow_save": bool(args.allow_save),
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+            json.dump(cfg, tf, ensure_ascii=False)
+            tmp_cfg_path = Path(tf.name)
 
-        cmd = [
-            str(SAU_BIN),
-            "douyin",
-            "upload-note",
-            "--account",
-            args.account,
-            "--images",
-            *cards,
-            "--title",
-            meta["title"],
-            "--notef",
-            str(tmp_note_path),
-            "--headless" if args.headless else "--headed",
-        ]
-        if meta["tags"]:
-            cmd.extend(["--tags", ",".join(meta["tags"])])
-        if args.bgm.strip():
-            cmd.extend(["--bgm", args.bgm.strip()])
-        if args.schedule.strip():
-            cmd.extend(["--schedule", args.schedule.strip()])
-        if args.debug:
-            cmd.append("--debug")
-
+        cmd = [str(SAU_PYTHON), "-c", DOUYIN_NOTE_RUNNER, str(tmp_cfg_path)]
         proc = subprocess.run(
             cmd,
             cwd=str(SAU_DIR),
@@ -318,15 +369,15 @@ def main() -> int:
             "status": "TIMEOUT",
             "account": args.account,
             "md": str(md_path),
-            "message": f"sau douyin upload-note timed out after {args.timeout}s",
+            "message": f"sau douyin note runner timed out after {args.timeout}s",
             "detail": str(exc),
         }
         snap_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(payload, ensure_ascii=False))
         return 1
     finally:
-        if tmp_note_path is not None:
-            tmp_note_path.unlink(missing_ok=True)
+        if tmp_cfg_path is not None:
+            tmp_cfg_path.unlink(missing_ok=True)
         if created_cards_dir is not None and created_cards_dir.exists():
             shutil.rmtree(created_cards_dir, ignore_errors=True)
 
