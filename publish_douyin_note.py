@@ -155,22 +155,18 @@ def parse_article_for_douyin_note(
             body_lines.append(_strip_inline_plain(s))
 
         joined = re.sub(r"\n{3,}", "\n\n", "\n".join(body_lines).strip())
-        disclosure_tail = f"\n\n{AI_DISCLOSURE_LINE}"
-        if len(joined) + len(disclosure_tail) <= note_budget:
-            note_text = joined + disclosure_tail
+        if len(joined) <= note_budget:
+            note_text = joined
         else:
             non_empty = [ln for ln in joined.splitlines() if ln.strip()]
             closing = non_empty[-1] if non_empty and ("？" in non_empty[-1] or "?" in non_empty[-1]) else ""
             suffix_parts = ["👉 完整步骤与配图请左滑查看图文卡片"]
             if closing:
                 suffix_parts.append(closing)
-            suffix_parts.append(AI_DISCLOSURE_LINE)
             suffix = "\n\n" + "\n".join(suffix_parts)
             head_budget = max(120, note_budget - len(suffix))
             head = joined[:head_budget].rsplit("\n", 1)[0].strip() or joined[:head_budget].strip()
             note_text = (head + suffix).strip()
-        if not has_disclosure and AI_DISCLOSURE_LINE not in note_text and len(note_text) + len(disclosure_tail) <= note_budget:
-            note_text += disclosure_tail
 
     title = _generate_douyin_short_title(title_override or raw_title, limit=MAX_TITLE_CHARS)
     return {

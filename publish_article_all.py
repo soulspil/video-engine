@@ -534,8 +534,8 @@ def main() -> int:
             print(json.dumps({"status": "ERROR", "error": f"article not found: {md_path}"}, ensure_ascii=False))
             return 1
 
-        if not args.dry_run:
-            ensure_ai_disclosure(md_path)
+        # No longer auto-insert trailing AI disclosure text into article body;
+        # platforms use native AI declaration toggles (e.g. 引用AI / 内容由AI生成 / 采用AI生成内容).
 
         summary: dict[str, Any] = {"md": str(md_path), "dry_run": args.dry_run}
         if source_html is not None:
