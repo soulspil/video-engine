@@ -608,7 +608,7 @@ def _upload_covers(page, cover_mode: str, cover_paths: list[str]) -> int:
 
         file_input = modal.locator('input[type="file"]').first
         file_input.set_input_files(cov_path)
-        page.wait_for_timeout(1200)
+        page.wait_for_timeout(2500)
 
         ok_btn = modal.locator('button:has-text("确定")').first
         ready = False
@@ -616,7 +616,7 @@ def _upload_covers(page, cover_mode: str, cover_paths: list[str]) -> int:
             txt = modal.inner_text() or ""
             if "上传失败" in txt:
                 raise RuntimeError(f"百家号封面上传失败: {cov_path}")
-            if not ok_btn.is_disabled() and "上传中" not in txt:
+            if not ok_btn.is_disabled() and "上传中" not in txt and "正在上传" not in txt:
                 ready = True
                 break
             page.wait_for_timeout(500)
@@ -625,11 +625,17 @@ def _upload_covers(page, cover_mode: str, cover_paths: list[str]) -> int:
 
         ok_btn.click(timeout=5000)
 
-        for _ in range(25):
+        for wait_step in range(30):
             modal_open = _find_visible_cover_modal() is not None
             cur_imgs = cover_item.locator("img").count()
             if not modal_open and cur_imgs > before_imgs:
                 break
+            if modal_open and wait_step in (6, 14):
+                try:
+                    if not ok_btn.is_disabled():
+                        ok_btn.click(timeout=3000)
+                except Exception:
+                    pass
             page.wait_for_timeout(400)
 
         if cover_item.locator("img").count() <= before_imgs:
