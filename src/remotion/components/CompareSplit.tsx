@@ -34,8 +34,8 @@ export interface CompareSplitProps {
   winnerSide?: "left" | "right" | "none";
   /** 胜出/高亮侧底部微标文案（默认 "更优方案"，传空字符串 "" 可隐藏） */
   winnerLabel?: string;
-  /** 胜出/高亮侧边框与微标色调（默认 "green"，触发警示场景可传 "amber" 或 "red"） */
-  winnerTone?: "green" | "amber" | "red";
+  /** 胜出/高亮侧边框与微标色调（默认 "green"，触发警示场景可传 "amber"、"red" 或 "danger"） */
+  winnerTone?: "green" | "amber" | "red" | "danger";
   /** 视觉变体：split-cards（左右双卡 VS 模板）| horizontal-bars（横向条形图对比模板） */
   variant?: CompareVariant;
   /** 可选自定义左侧条形图百分比 (0..100)，horizontal-bars 变体使用 */
@@ -247,18 +247,17 @@ export const CompareSplit: React.FC<CompareSplitProps> = ({
   // 1.5s 周期扫光，确保主舞台无 >=2.8s 静态帧
   const shimmerCycle = ((frame % Math.round(fps * 1.5)) / Math.round(fps * 1.5));
   const shimmerLeftPct = Math.round(interpolate(shimmerCycle, [0, 1], [-35, 135]));
-  const resolvedWinnerColor =
-    winnerTone === "red"
-      ? COLORS.accentRed
-      : winnerTone === "amber"
-        ? COLORS.accentYellow
-        : COLORS.accentGreen;
-  const resolvedWinnerBg =
-    winnerTone === "red"
-      ? COLORS.accentRedBg
-      : winnerTone === "amber"
-        ? COLORS.accentYellowBg
-        : COLORS.accentGreenBg;
+  const isDangerTone = winnerTone === "red" || winnerTone === "danger";
+  const resolvedWinnerColor = isDangerTone
+    ? COLORS.accentRed
+    : winnerTone === "amber"
+      ? COLORS.accentYellow
+      : COLORS.accentGreen;
+  const resolvedWinnerBg = isDangerTone
+    ? COLORS.accentRedBg
+    : winnerTone === "amber"
+      ? COLORS.accentYellowBg
+      : COLORS.accentGreenBg;
   const resolvedWinnerLabel = winnerLabel.trim();
 
   const [leftPct, rightPct] = inferBarPercentages(
@@ -287,13 +286,21 @@ export const CompareSplit: React.FC<CompareSplitProps> = ({
       extrapolateRight: "clamp",
     });
     const verdictOpacity = isLoser
-      ? hasSteps && !isWinnerPhase
-        ? 1
-        : interpolate(
-            hasSteps ? beat2Spring : verdictSpring,
-            [0, 1],
-            [1, 0.56]
-          )
+      ? isDangerTone
+        ? hasSteps && !isWinnerPhase
+          ? 1
+          : interpolate(
+              hasSteps ? beat2Spring : verdictSpring,
+              [0, 1],
+              [1, 0.86]
+            )
+        : hasSteps && !isWinnerPhase
+          ? 1
+          : interpolate(
+              hasSteps ? beat2Spring : verdictSpring,
+              [0, 1],
+              [1, 0.56]
+            )
       : hasWinner && hasSteps && !isWinnerPhase && !isLeft
         ? 0.55
         : !hasWinner
@@ -329,37 +336,48 @@ export const CompareSplit: React.FC<CompareSplitProps> = ({
       ? hasSteps && !isWinnerPhase
         ? COLORS.borderSubtle
         : resolvedWinnerColor
-      : isCardStepFocus
-        ? COLORS.accentBlue
-        : !hasWinner
-          ? isLeft
-            ? isLeftPhase
-              ? COLORS.accentYellow
-              : COLORS.borderSubtle
-            : isRightPhase
-              ? COLORS.accentGreen
-              : COLORS.borderSubtle
-          : COLORS.borderSubtle;
+      : isLoser && isDangerTone
+        ? "rgba(16, 185, 129, 0.55)"
+        : isCardStepFocus
+          ? COLORS.accentBlue
+          : !hasWinner
+            ? isLeft
+              ? isLeftPhase
+                ? COLORS.accentYellow
+                : COLORS.borderSubtle
+              : isRightPhase
+                ? COLORS.accentGreen
+                : COLORS.borderSubtle
+            : COLORS.borderSubtle;
 
     const metricColor = isWinner
       ? resolvedWinnerColor
-      : isLoser && verdictSpring > 0.2
-        ? COLORS.textSecondary
-        : isLeft
-          ? !hasWinner
-            ? COLORS.accentYellow
-            : COLORS.accentRed
-          : !hasWinner && isRightPhase
-            ? COLORS.accentGreen
-            : "#60A5FA";
+      : isLoser && isDangerTone
+        ? COLORS.accentGreen
+        : isLoser && verdictSpring > 0.2
+          ? COLORS.textSecondary
+          : isLeft
+            ? !hasWinner
+              ? COLORS.accentYellow
+              : COLORS.accentRed
+            : !hasWinner && isRightPhase
+              ? COLORS.accentGreen
+              : "#60A5FA";
 
     const isWinnerGlowing = hasWinner && isWinner && verdictSpring > 0.2;
+    const winnerGlowRgba = isDangerTone
+      ? `rgba(239, 68, 68, ${(0.22 + pulseGlow * 0.14).toFixed(2)})`
+      : winnerTone === "amber"
+        ? `rgba(250, 204, 21, ${(0.18 + pulseGlow * 0.10).toFixed(2)})`
+        : "rgba(16, 185, 129, 0.20)";
     const cardBoxShadow =
       !hasWinner && ((isLeft && isLeftPhase) || (!isLeft && isRightPhase))
         ? `${BENTO_CARD_SHADOW}, 0 0 ${(22 + pulseGlow * 14).toFixed(1)}px ${isLeft ? "rgba(250, 204, 21, 0.16)" : "rgba(16, 185, 129, 0.22)"}`
         : isWinnerGlowing
-          ? `${BENTO_CARD_SHADOW}, 0 0 ${(20 + pulseGlow * 12).toFixed(1)}px rgba(16, 185, 129, 0.20)`
-          : BENTO_CARD_SHADOW;
+          ? `${BENTO_CARD_SHADOW}, 0 0 ${(20 + pulseGlow * 12).toFixed(1)}px ${winnerGlowRgba}`
+          : isLoser && isDangerTone
+            ? `${BENTO_CARD_SHADOW}, 0 0 14px rgba(16, 185, 129, 0.12)`
+            : BENTO_CARD_SHADOW;
 
     // 无胜负双方法互补模式卡片内部多节拍演进微件（消除 >3s 静止）
     const leftTopAppear = interpolate(
@@ -415,11 +433,15 @@ export const CompareSplit: React.FC<CompareSplitProps> = ({
               bottom: 0,
               left: `${shimmerLeftPct}%`,
               width: "45%",
-              background: isLeft
-                ? hasWinner
-                  ? "linear-gradient(105deg, transparent 20%, rgba(239, 68, 68, 0.10) 50%, transparent 80%)"
-                  : "linear-gradient(105deg, transparent 20%, rgba(250, 204, 21, 0.09) 50%, transparent 80%)"
-                : "linear-gradient(105deg, transparent 20%, rgba(16, 185, 129, 0.11) 50%, transparent 80%)",
+              background: isWinner && isDangerTone
+                ? "linear-gradient(105deg, transparent 20%, rgba(239, 68, 68, 0.12) 50%, transparent 80%)"
+                : isLoser && isDangerTone
+                  ? "linear-gradient(105deg, transparent 20%, rgba(16, 185, 129, 0.10) 50%, transparent 80%)"
+                  : isLeft
+                    ? hasWinner
+                      ? "linear-gradient(105deg, transparent 20%, rgba(239, 68, 68, 0.10) 50%, transparent 80%)"
+                      : "linear-gradient(105deg, transparent 20%, rgba(250, 204, 21, 0.09) 50%, transparent 80%)"
+                    : "linear-gradient(105deg, transparent 20%, rgba(16, 185, 129, 0.11) 50%, transparent 80%)",
               pointerEvents: "none",
             }}
           />
@@ -681,18 +703,22 @@ export const CompareSplit: React.FC<CompareSplitProps> = ({
                         });
                   const stepTone = isWinner
                     ? resolvedWinnerColor
-                    : !hasWinner && isLeft && isLeftPhase
-                      ? COLORS.accentYellow
-                      : !hasWinner && !isLeft && isRightPhase
-                        ? COLORS.accentGreen
-                        : "#60A5FA";
+                    : isLoser && isDangerTone
+                      ? COLORS.accentGreen
+                      : !hasWinner && isLeft && isLeftPhase
+                        ? COLORS.accentYellow
+                        : !hasWinner && !isLeft && isRightPhase
+                          ? COLORS.accentGreen
+                          : "#60A5FA";
                   const stepBg = isWinner
                     ? resolvedWinnerBg
-                    : !hasWinner && isLeft && isLeftPhase
-                      ? COLORS.accentYellowBg
-                      : !hasWinner && !isLeft && isRightPhase
-                        ? COLORS.accentGreenBg
-                        : COLORS.accentBlueBg;
+                    : isLoser && isDangerTone
+                      ? COLORS.accentGreenBg
+                      : !hasWinner && isLeft && isLeftPhase
+                        ? COLORS.accentYellowBg
+                        : !hasWinner && !isLeft && isRightPhase
+                          ? COLORS.accentGreenBg
+                          : COLORS.accentBlueBg;
                   return (
                     <div
                       key={idx}
@@ -817,7 +843,7 @@ export const CompareSplit: React.FC<CompareSplitProps> = ({
 
     const outerCardShadow =
       hasWinner && verdictSpring > 0.2
-        ? `${BENTO_CARD_SHADOW}, 0 0 ${(20 + pulseGlow * 14).toFixed(1)}px ${winnerTone === "red" ? "rgba(239, 68, 68, 0.16)" : winnerTone === "amber" ? "rgba(250, 204, 21, 0.16)" : "rgba(16, 185, 129, 0.20)"}`
+        ? `${BENTO_CARD_SHADOW}, 0 0 ${(20 + pulseGlow * 14).toFixed(1)}px ${isDangerTone ? "rgba(239, 68, 68, 0.16)" : winnerTone === "amber" ? "rgba(250, 204, 21, 0.16)" : "rgba(16, 185, 129, 0.20)"}`
         : `${BENTO_CARD_SHADOW}, 0 0 ${(14 + pulseGlow * 10).toFixed(1)}px rgba(56, 189, 248, 0.12)`;
 
     return (
@@ -897,9 +923,11 @@ export const CompareSplit: React.FC<CompareSplitProps> = ({
             const isLoser = hasWinner && winnerSide !== item.side;
             const barColor = isWinner
               ? resolvedWinnerColor
-              : item.side === "left"
-                ? COLORS.accentRed
-                : COLORS.accentBlue;
+              : isLoser && isDangerTone
+                ? COLORS.accentGreen
+                : item.side === "left"
+                  ? COLORS.accentRed
+                  : COLORS.accentBlue;
             const rowOpacity =
               interpolate(item.enterProg, [0, 0.35], [0, 1], {
                 extrapolateRight: "clamp",
