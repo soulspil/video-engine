@@ -232,6 +232,16 @@ def check_tts_phrase_integrity(tts_text: str) -> list[str]:
         tts_text,
     ):
         issues.append(f"数字与单位之间存在停顿拆分风险: '{m.group(0)}'")
+    for m in re.finditer(
+        r"(?<![A-Za-z])[A-Za-z]\s*[、/／]\s*[A-Za-z](?![A-Za-z])[\u4e00-\u9fff]{1,2}",
+        tts_text,
+    ):
+        issues.append(f"单字母枚举+汉字存在停顿及跨句粘连风险(建议展开写全如C盘和D盘): '{m.group(0)}'")
+    for m in re.finditer(
+        r"(?<=[\u4e00-\u9fffA-Za-z0-9]{2})(?<!全)(全往|都往|全从|都从)(?=[\u4e00-\u9fffA-Za-z])",
+        tts_text,
+    ):
+        issues.append(f"易劈断副词+介词短语(建议前补逗号): '{m.group(1)}'")
     for m in re.finditer(r"(\d+)\s*/\s*(\d+)", tts_text):
         # Flag slashes inside fractions if spaces were present or unnormalized raw slashes
         if " " in m.group(0):

@@ -134,6 +134,12 @@ BROKEN_PHRASE_HEAD_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9]")
 INLINE_SPLIT_NUM_UNIT_RE = re.compile(
     r"(?:分之[零一二三四五六七八九十百千万亿\d]+|[零一二三四五六七八九十百千万亿两几半\d]+)\s*[，、,\s/]+\s*(?:秒|毫秒|分钟|小时|天|年|次|倍|个|项|步|条|帧|层|核|路|赫兹)"
 )
+LETTER_ENUM_NOUN_RE = re.compile(
+    r"(?<![A-Za-z])[A-Za-z]\s*[、/／]\s*[A-Za-z](?![A-Za-z])[\u4e00-\u9fff]{1,2}"
+)
+ADV_PREP_SPLIT_RE = re.compile(
+    r"(?<=[\u4e00-\u9fffA-Za-z0-9]{2})(?<!全)(全往|都往|全从|都从)(?=[\u4e00-\u9fffA-Za-z])"
+)
 APPLE_ONLY_SETTING_RE = re.compile(r"降低白点值|辅助功能")
 APPLE_PLATFORM_RE = re.compile(r"苹果|iPhone|iOS|iPad", re.IGNORECASE)
 ANDROID_ONLY_SETTING_RE = re.compile(r"防闪烁|类\s*DC\s*调光|DC\s*调光")
@@ -748,6 +754,14 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
         for m_split in INLINE_SPLIT_NUM_UNIT_RE.finditer(line):
             errors.append(
                 f"TTS 词组防劈断违规：第 {line_no} 行「{m_split.group(0)}」把数字与单位隔开，会导致 TTS 机械停顿，请连写。"
+            )
+        for m_enum in LETTER_ENUM_NOUN_RE.finditer(line):
+            warnings.append(
+                f"TTS 字母枚举防跨句粘连提醒：第 {line_no} 行「{m_enum.group(0)}」含单字母顿号/斜杠枚举+汉字，F5-TTS 易在字母与名词间停顿并把名词甩进下一句，建议展开写为完整词（如「C盘和D盘」）。"
+            )
+        for m_ap in ADV_PREP_SPLIT_RE.finditer(line):
+            warnings.append(
+                f"TTS 易劈断副词+介词提醒：第 {line_no} 行「{line}」中的「{m_ap.group(1)}」在无标点分句中易被拆成两拍，建议在前面补逗号自然停顿（如「……，{m_ap.group(1)}……」）。"
             )
         if idx_line + 1 < len(display_lines):
             next_line_no, next_line = display_lines[idx_line + 1]
