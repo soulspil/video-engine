@@ -385,6 +385,7 @@ def main() -> int:
 
             outcome = parse_sync_output(combined, platforms)
 
+    snap_path = md_path.parent / f"toutiao-synced-{md_path.stem}.json"
     finalize_result: dict | None = None
     toutiao_draft_url = outcome["urls"].get("toutiao")
     need_direct_fallback = False
@@ -401,6 +402,7 @@ def main() -> int:
             settle_seconds=args.settle_seconds,
             publish=not args.draft_only,
             headless=args.headless,
+            receipt_path=snap_path,
         )
         print("\nPlaywright 补封面与发布结果：")
         print(json.dumps(finalize_result, ensure_ascii=False, indent=2))
@@ -428,6 +430,7 @@ def main() -> int:
             settle_seconds=args.settle_seconds,
             publish=not args.draft_only,
             headless=args.headless,
+            receipt_path=snap_path,
         )
         print("\nPlaywright 直连发布结果：")
         print(json.dumps(finalize_result, ensure_ascii=False, indent=2))
@@ -458,7 +461,6 @@ def main() -> int:
         "urls": outcome["urls"],
         "finalize": finalize_result,
     }
-    snap_path = md_path.parent / f"toutiao-synced-{md_path.stem}.json"
     if finalize_result and finalize_result.get("status") == "LOGIN_REQUIRED":
         rc = 2
     elif outcome["status"] == "SKIPPED_NO_EXTENSION":

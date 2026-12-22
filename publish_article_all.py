@@ -404,16 +404,37 @@ def _run_platform(
     if extra_args:
         cmd.extend(extra_args)
 
+    snap_path = md_path.parent / snap_tpl.format(stem=md_path.stem)
     try:
         proc = _run_step(cmd, timeout=timeout)
     except subprocess.TimeoutExpired:
+        if not dry_run and snap_path.is_file():
+            try:
+                snap_data = json.loads(snap_path.read_text(encoding="utf-8"))
+            except Exception:
+                snap_data = None
+            if isinstance(snap_data, dict) and str(snap_data.get("status", "")).upper() in (
+                "SUCCESS",
+                "PUBLISHED",
+                "DRAFT_FINALIZED",
+            ):
+                out: dict[str, Any] = {
+                    "platform": platform,
+                    "status": str(snap_data["status"]),
+                    "exit_code": 0,
+                    "recovered_from_timeout": True,
+                    "snapshot": str(snap_path),
+                }
+                for key in ("post_url", "url", "pgc_id", "urls", "finalize", "title"):
+                    if key in snap_data:
+                        out[key] = snap_data[key]
+                return out
         return {"platform": platform, "status": "TIMEOUT", "exit_code": 124}
     except Exception as exc:
         return {"platform": platform, "status": "FAILED", "exit_code": 1, "error": str(exc)}
 
     combined = "\n".join(p for p in (proc.stdout, proc.stderr) if p).strip()
-    snap_path = md_path.parent / snap_tpl.format(stem=md_path.stem)
-    snap_data: dict[str, Any] | None = None
+    snap_data = None
     if not dry_run and snap_path.is_file():
         try:
             snap_data = json.loads(snap_path.read_text(encoding="utf-8"))

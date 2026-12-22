@@ -841,6 +841,24 @@ def _open_authorized_editor(
     return ctx, page
 
 
+def _write_early_receipt(receipt_path: Path | None, result: dict) -> None:
+    """Persist receipt immediately after publish succeeds, before ctx.close() can hang."""
+    if receipt_path is None or result.get("status") not in ("PUBLISHED", "DRAFT_FINALIZED"):
+        return
+    try:
+        receipt_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "status": "SUCCESS" if result.get("status") == "PUBLISHED" else result.get("status"),
+            "url": result.get("url", ""),
+            "pgc_id": result.get("pgc_id"),
+            "finalize": result,
+            "early_receipt": True,
+        }
+        receipt_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
 def finalize_draft(
     draft_url: str,
     cover_paths: list[Path],
@@ -849,6 +867,7 @@ def finalize_draft(
     publish: bool = True,
     headless: bool = False,
     screenshot_path: Path | None = None,
+    receipt_path: Path | None = None,
 ) -> dict:
     """Open draft URL, set triple covers, keep '头条首发' unchecked, check '引用AI', wait 10s, and publish."""
     if not profile_dir.exists():
@@ -871,7 +890,7 @@ def finalize_draft(
             _dismiss_overlays(page)
             page.wait_for_selector('[contenteditable="true"]', timeout=15000)
             page.wait_for_timeout(1000)
-            return _finalize_open_editor_page(
+            result = _finalize_open_editor_page(
                 page=page,
                 cover_paths=cover_paths,
                 settle_seconds=settle_seconds,
@@ -879,6 +898,8 @@ def finalize_draft(
                 screenshot_path=screenshot_path,
                 api_records=api_records,
             )
+            _write_early_receipt(receipt_path, result)
+            return result
         finally:
             ctx.close()
 
@@ -892,6 +913,7 @@ def publish_from_markdown(
     publish: bool = True,
     headless: bool = False,
     screenshot_path: Path | None = None,
+    receipt_path: Path | None = None,
 ) -> dict:
     """Create a fresh Toutiao article directly in Playwright from Markdown, upload images, and publish."""
     if not profile_dir.exists():
@@ -960,6 +982,7 @@ def publish_from_markdown(
             )
             result["uploaded_body_images"] = uploaded_images
             result["mode"] = "playwright_direct"
+            _write_early_receipt(receipt_path, result)
             return result
         finally:
             ctx.close()
