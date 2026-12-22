@@ -26,7 +26,6 @@ PLATFORM_SPECS = [
     ("youtube", ENGINE_DIR / "publish_youtube_post.py", "youtube-post-{stem}.json"),
     ("douyin", ENGINE_DIR / "publish_douyin_note.py", "douyin-{stem}.json"),
     ("baijiahao", ENGINE_DIR / "publish_baijiahao_article.py", "baijiahao-{stem}.json"),
-    ("xiaohongshu", ENGINE_DIR / "publish_xiaohongshu_article.py", "xiaohongshu-{stem}.json"),
 ]
 
 AI_DISCLOSURE_LINE = "注：本文含 AI 生成内容，仅供参考。"
@@ -476,7 +475,7 @@ def main() -> int:
     parser.add_argument("--tags", default="", help="Optional comma-separated tags appended when converting --html.")
     parser.add_argument("--skip-lint", action="store_true", help="Skip script_lint.py check.")
     parser.add_argument("--skip-html", action="store_true", help="Skip export_article_html.py.")
-    parser.add_argument("--platforms", default="toutiao,youtube,douyin,baijiahao", help="Comma-separated platforms (xiaohongshu paused by default).")
+    parser.add_argument("--platforms", default="toutiao,youtube,douyin,baijiahao", help="Comma-separated platforms.")
     parser.add_argument("--headless", action="store_true", default=True, help="Run browsers headlessly (default: True).")
     parser.add_argument("--headed", dest="headless", action="store_false", help="Run visible browsers.")
     parser.add_argument("--dry-run", action="store_true", help="Dry-run without publishing or modifying HTML/snapshots.")
