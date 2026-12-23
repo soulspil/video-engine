@@ -58,6 +58,10 @@ export interface DiagramFlowProps {
   showLottie?: boolean;
   /** 底部总结提示 */
   footerNote?: string;
+  /** 可选节点激活时间戳（毫秒，优先绑定 tts_alignment 句级时间戳防抢跑） */
+  stepTriggersMs?: readonly number[];
+  /** 可选词级/句级对齐字幕（未传 stepTriggersMs 时用于自动推导节点切换时机） */
+  captions?: readonly unknown[];
   /** 强调色 */
   accentColor?: string;
   /** 当前幕总帧数 */
@@ -92,6 +96,8 @@ export const DiagramFlow: React.FC<DiagramFlowProps> = ({
   nodes,
   showLottie = true,
   footerNote,
+  stepTriggersMs,
+  captions,
   accentColor = COLORS.accentBlue,
   durationInFrames: propDurationInFrames,
 }) => {
@@ -114,12 +120,41 @@ export const DiagramFlow: React.FC<DiagramFlowProps> = ({
     config: SPRING_CRISP,
   });
 
-  // 按时间推进激活节点（每 ~42 帧 ≈ 1.4s 推进一格，确保 <2s 必有视觉变化）
+  // 优先绑定 tts_alignment / stepTriggersMs 实际句级时间戳，避免机械均分导致步骤高亮抢跑剧透
+  const nodeTriggerFrames: number[] = (() => {
+    const n = visibleNodes.length;
+    if (Array.isArray(stepTriggersMs) && stepTriggersMs.length >= n) {
+      return stepTriggersMs.slice(0, n).map((ms) => Math.max(0, Math.round((Number(ms) / 1000) * fps)));
+    }
+    if (Array.isArray(captions) && captions.length >= n) {
+      const capStarts = captions
+        .map((c) => {
+          if (!c || typeof c !== "object") return null;
+          const obj = c as Record<string, unknown>;
+          const ms = obj.startMs ?? obj.start_ms;
+          return typeof ms === "number" && Number.isFinite(ms) ? ms : null;
+        })
+        .filter((v): v is number => v !== null)
+        .sort((a, b) => a - b);
+      if (capStarts.length >= n) {
+        return Array.from({ length: n }, (_, i) => {
+          const capIdx = Math.min(
+            capStarts.length - 1,
+            Math.floor((i * capStarts.length) / n)
+          );
+          return Math.max(0, Math.round((capStarts[capIdx] / 1000) * fps));
+        });
+      }
+    }
+    const fallbackStep = Math.max(24, Math.floor((totalFrames - 10) / n));
+    return Array.from({ length: n }, (_, i) => i * fallbackStep);
+  })();
+
+  let activeIdx = 0;
+  for (let i = 0; i < nodeTriggerFrames.length; i++) {
+    if (frame >= nodeTriggerFrames[i]) activeIdx = i;
+  }
   const stepFrames = Math.max(24, Math.floor((totalFrames - 10) / visibleNodes.length));
-  const activeIdx = Math.min(
-    visibleNodes.length - 1,
-    Math.floor(frame / stepFrames)
-  );
 
   return (
     <AbsoluteFill style={{ pointerEvents: "none" }}>
@@ -198,7 +233,7 @@ export const DiagramFlow: React.FC<DiagramFlowProps> = ({
             {visibleNodes.map((node, idx) => {
               const isCurrent = idx === activeIdx;
               const isPassed = idx < activeIdx;
-              const nodeStart = idx * stepFrames;
+              const nodeStart = nodeTriggerFrames[idx] ?? idx * stepFrames;
               const nodeSpring = spring({
                 frame: Math.max(0, frame - nodeStart),
                 fps,

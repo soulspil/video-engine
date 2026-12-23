@@ -167,7 +167,7 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
             border: "1.5px solid rgba(255, 255, 255, 0.12)",
             boxShadow: "0 24px 54px rgba(0, 0, 0, 0.48)",
             overflow: "hidden",
-            padding: "30px 32px 34px",
+            padding: "30px 46px 34px",
             display: "flex",
             flexDirection: "column",
             justifyContent: "space-between",
@@ -216,14 +216,14 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
               <Scissors size={22} color="#FFD60A" />
               <span
                 style={{
-                  fontFamily: FONT_FAMILY.mono,
-                  fontSize: 20,
+                  fontFamily: FONT_FAMILY.zh,
+                  fontSize: 21,
                   fontWeight: 800,
-                  letterSpacing: "0.08em",
+                  letterSpacing: "0.04em",
                   color: "#CBD5E1",
                 }}
               >
-                TECH WATCHTOWER · DOSSIER
+                要点拆解
               </span>
             </div>
 
@@ -333,14 +333,14 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
                 <Layers size={22} color={accentColor} />
                 <span
                   style={{
-                    fontFamily: FONT_FAMILY.mono,
-                    fontSize: 18,
+                    fontFamily: FONT_FAMILY.zh,
+                    fontSize: 19,
                     fontWeight: 700,
                     color: COLORS.textSecondary,
-                    letterSpacing: "0.06em",
+                    letterSpacing: "0.04em",
                   }}
                 >
-                  KEY MECHANISM CLIPPING
+                  关键机制
                 </span>
               </div>
 
@@ -398,9 +398,9 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
                   })
                 : 0;
               const isActive = idx === activeItemIdx && landed;
-              const baseAngle = CARD_ANGLES[idx % CARD_ANGLES.length];
-              const tilt = baseAngle + (isActive ? wiggleSign * 0.55 : 0);
-              const slideFromX = idx % 2 === 0 ? -70 : 70;
+              const baseAngle = CARD_ANGLES[idx % CARD_ANGLES.length] * 0.45;
+              const tilt = baseAngle + (isActive ? wiggleSign * 0.35 : 0);
+              const slideFromX = idx % 2 === 0 ? -24 : 24;
 
               return (
                 <div
@@ -421,7 +421,7 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
                     justifyContent: "space-between",
                     gap: 16,
                     opacity: landed ? interpolate(itemSpring, [0, 1], [0.25, 1]) : 0.16,
-                    transform: `translate3d(${interpolate(itemSpring, [0, 1], [slideFromX, 0]).toFixed(1)}px, 0, 0) rotate(${tilt.toFixed(2)}deg) scale(${(isActive ? 1.02 : 1).toFixed(3)})`,
+                    transform: `translate3d(${interpolate(itemSpring, [0, 1], [slideFromX, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }).toFixed(1)}px, 0, 0) rotate(${tilt.toFixed(2)}deg) scale(${(isActive ? 1.015 : 1).toFixed(3)})`,
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: 16 }}>

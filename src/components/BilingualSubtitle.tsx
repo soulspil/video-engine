@@ -156,18 +156,31 @@ const renderKeywordHighlightedZh = (
   fps: number,
   defaultPopColor: string
 ): React.ReactNode => {
+  // Strip unintended ASCII spaces between adjacent CJK characters so highlights never trigger ghost gaps
+  const cleanedText = text.replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, "$1$2");
   if (resolved.length === 0) {
-    return text;
+    return cleanedText;
+  }
+
+  const reIndexed = resolved
+    .map((hl) => {
+      const idx = cleanedText.indexOf(hl.word);
+      return idx >= 0 ? { ...hl, startIdx: idx, endIdx: idx + hl.word.length } : null;
+    })
+    .filter((x): x is ResolvedHighlight => x !== null)
+    .sort((a, b) => a.startIdx - b.startIdx);
+  if (reIndexed.length === 0) {
+    return cleanedText;
   }
 
   const segments: React.ReactNode[] = [];
   let cursor = 0;
 
-  resolved.forEach((hl, idx) => {
+  reIndexed.forEach((hl, idx) => {
     if (hl.startIdx > cursor) {
       segments.push(
         <React.Fragment key={`plain-${idx}`}>
-          {text.slice(cursor, hl.startIdx)}
+          {cleanedText.slice(cursor, hl.startIdx)}
         </React.Fragment>
       );
     }
@@ -198,8 +211,8 @@ const renderKeywordHighlightedZh = (
           style={{
             position: "relative",
             display: "inline-block",
-            margin: "0 3px",
-            padding: isActive ? "2px 10px" : "2px 4px",
+            margin: 0,
+            padding: "2px 6px",
             color: "#FFFFFF",
             transform: `scale(${popScale.toFixed(4)})`,
             transformOrigin: "center bottom",
@@ -245,7 +258,8 @@ const renderKeywordHighlightedZh = (
           key={`hl-${idx}`}
           style={{
             display: "inline-block",
-            margin: "0 3px",
+            margin: 0,
+            padding: 0,
             color: isActive ? defaultPopColor : "#FFFFFF",
             textShadow: isActive
               ? "0 0 18px rgba(255, 214, 10, 0.55), 0 4px 12px rgba(0, 0, 0, 0.88)"
@@ -262,10 +276,10 @@ const renderKeywordHighlightedZh = (
     cursor = hl.endIdx;
   });
 
-  if (cursor < text.length) {
+  if (cursor < cleanedText.length) {
     segments.push(
       <React.Fragment key="plain-tail">
-        {text.slice(cursor)}
+        {cleanedText.slice(cursor)}
       </React.Fragment>
     );
   }

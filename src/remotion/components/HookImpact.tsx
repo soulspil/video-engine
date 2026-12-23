@@ -34,6 +34,8 @@ export interface HookImpactProps {
   headline: string;
   /** 下方反转/认证徽章（如 "共计298字 ✓"） */
   badge?: string;
+  /** 顶部内容分类胶囊（按选题传入：原理科普 / 实操教程 / 合规避坑 / 真机实测；默认 "核心看点" 防虚标实测） */
+  categoryBadge?: string;
   /** 强调色，默认苹果蓝 #2563EB（痛点反转右侧/报错默认警示红或高亮蓝） */
   accentColor?: string;
   /** 当前幕总帧数 */
@@ -92,6 +94,7 @@ const pickAdaptiveFontSize = (text: string, maxLenSize: number): number => {
 export const HookImpact: React.FC<HookImpactProps> = ({
   headline,
   badge,
+  categoryBadge = "核心看点",
   accentColor = COLORS.accentBlue,
   durationInFrames: propDurationInFrames,
   sfxTriggersMs,
@@ -320,7 +323,7 @@ export const HookImpact: React.FC<HookImpactProps> = ({
                 letterSpacing: "0.02em",
               }}
             >
-              核心痛点实测
+              {categoryBadge}
             </span>
           </div>
 

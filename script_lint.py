@@ -805,6 +805,11 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
                     f"台词断句割裂拦截：第 {line_no} 行尾「{cur_stripped[-3:]}」与第 {next_line_no} 行首「{nxt_stripped[:3]}」在助词/动词处跨行劈开，会导致朗读停顿割裂，请在意群边界重排断句。"
                 )
 
+    for line_no, line in display_lines:
+        if "；" in line:
+            errors.append(
+                f"第 {line_no} 行含中文分号 `；`（TTS 极易无停顿滑连导致粘句），请改为逗号 `，` 或句号 `。`：`{line}`"
+            )
     for line_no, length, line in long_lines:
         errors.append(f"第 {line_no} 行超 14 字字幕上限（{length} 字）：`{line}`")
 

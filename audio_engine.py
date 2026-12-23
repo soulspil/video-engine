@@ -84,8 +84,8 @@ MIN_FINAL_PAUSE_AFTER_MS = 350
 MAX_FINAL_PAUSE_AFTER_MS = 500
 ABNORMAL_CHAR_PAUSE_WARN_MS = 180.0
 DEFAULT_FPS = 30
-VOICE_TARGET_LUFS = -14.0
-VOICE_TARGET_TP = -1.5
+VOICE_TARGET_LUFS = -14.5
+VOICE_TARGET_TP = -1.2
 VOICE_TARGET_LRA = 11.0
 BGM_TARGET_LUFS = -21.5
 MAX_ZH_SUBTITLE_LINE_CHARS = 14
@@ -2553,12 +2553,30 @@ def _format_timestamp_vtt(ms: int) -> str:
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
 
 
+def resolve_en_srt_filename(storyboard_path: Path | None = None, episode_id: str | None = None) -> str:
+    """Derive a collision-free per-episode English SRT filename (<stem>.en.srt) so dual-slot days never overwrite."""
+    if storyboard_path is not None:
+        stem = storyboard_path.stem
+        m = re.search(r"(\d{4})$", stem)
+        if m:
+            return f"video-{m.group(1)}.en.srt"
+        if stem.startswith("storyboard-"):
+            return f"video-{stem.removeprefix('storyboard-')}.en.srt"
+        return f"{stem}.en.srt"
+    if episode_id:
+        m = re.search(r"(\d{4})$", str(episode_id))
+        if m:
+            return f"video-{m.group(1)}.en.srt"
+    return "en.srt"
+
+
 def export_en_srt(
     voice_meta: dict[str, Any] | str | Path,
     out_dir: str | Path,
     extra_dirs: list[Path] | None = None,
+    filename: str = "en.srt",
 ) -> Path:
-    """Export English-only external subtitle en.srt (UTF-8 without BOM, comma ms) synced to final audio."""
+    """Export English-only external subtitle (<stem>.en.srt, UTF-8 without BOM, comma ms) synced to final audio."""
     if isinstance(voice_meta, (str, Path)):
         meta = json.loads(Path(voice_meta).read_text(encoding="utf-8"))
     else:
@@ -2585,14 +2603,14 @@ def export_en_srt(
     content = "\n".join(srt_blocks)
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
-    primary_srt = out_path / "en.srt"
+    primary_srt = out_path / filename
     primary_srt.write_text(content, encoding="utf-8")
 
     if extra_dirs:
         for d in extra_dirs:
             d_resolved = Path(d)
             d_resolved.mkdir(parents=True, exist_ok=True)
-            extra_srt = d_resolved / "en.srt"
+            extra_srt = d_resolved / filename
             if extra_srt.resolve() != primary_srt.resolve():
                 extra_srt.write_text(content, encoding="utf-8")
     return primary_srt
@@ -2603,8 +2621,9 @@ def export_subtitles(
     out_dir: str | Path,
     vtt_bilingual: bool = True,
     extra_en_srt_dirs: list[Path] | None = None,
+    en_srt_filename: str = "en.srt",
 ) -> dict[str, Path]:
-    """Export en.srt (UTF-8 no BOM), subtitles.srt, and subtitles.vtt from final voice_meta timestamps."""
+    """Export <stem>.en.srt (UTF-8 no BOM), subtitles.srt, and subtitles.vtt from final voice_meta timestamps."""
     if isinstance(voice_meta, (str, Path)):
         meta = json.loads(Path(voice_meta).read_text(encoding="utf-8"))
     else:
@@ -2643,7 +2662,12 @@ def export_subtitles(
     vtt_path = out_path / "subtitles.vtt"
     srt_path.write_text("\n".join(srt_blocks), encoding="utf-8")
     vtt_path.write_text("\n".join(vtt_blocks), encoding="utf-8")
-    en_srt_path = export_en_srt(meta, out_path, extra_dirs=extra_en_srt_dirs)
+    en_srt_path = export_en_srt(
+        meta,
+        out_path,
+        extra_dirs=extra_en_srt_dirs,
+        filename=en_srt_filename,
+    )
     return {"srt": srt_path, "vtt": vtt_path, "en_srt": en_srt_path}
 
 
@@ -2885,16 +2909,17 @@ def mix_master_audio(
         if resolved_bgm is not None:
             fade_dur = min(max(0.2, eff_outro_ms / 1000.0), max(0.2, total_duration_sec * 0.45))
             fade_start = max(0.0, total_duration_sec - fade_dur)
-            # Normalize BGM to -27 LUFS (-26 ~ -28 LUFS) and apply voice-triggered sidechaincompress + outro fade
+            # Normalize BGM to -21.5 LUFS and gently duck under voice while locking True Peak <= -1.2 dBTP & preserving LRA >= 4.0 LU
             filter_complex = (
                 f"[0:a]asplit=2[voice_main][voice_sc];"
                 f"[1:a]atrim=0:{total_duration_sec:.6f},asetpts=PTS-STARTPTS,"
                 f"aresample={SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,"
                 f"loudnorm=I={BGM_TARGET_LUFS:.1f}:TP=-2.0:LRA=9.0[bgm_norm];"
-                f"[bgm_norm][voice_sc]sidechaincompress=threshold=0.015:ratio=4:attack=60:release=260:makeup=1,"
+                f"[bgm_norm][voice_sc]sidechaincompress=threshold=0.02:ratio=3.2:attack=80:release=320:makeup=1,"
                 f"afade=t=out:st={fade_start:.4f}:d={fade_dur:.4f}[bgm_ducked];"
                 f"[voice_main][bgm_ducked][2:a]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
-                f"alimiter=limit=0.94:attack=2:release=50:level=false:latency=true[out]"
+                f"afade=t=in:st=0:d=0.06,"
+                f"alimiter=limit=0.87:attack=3:release=60:level=false:latency=true[out]"
             )
             cmd = [
                 "ffmpeg",
@@ -2923,7 +2948,8 @@ def mix_master_audio(
         else:
             filter_complex = (
                 "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-                "alimiter=limit=0.94:attack=2:release=50:level=false:latency=true[out]"
+                "afade=t=in:st=0:d=0.06,"
+                "alimiter=limit=0.87:attack=3:release=60:level=false:latency=true[out]"
             )
             cmd = [
                 "ffmpeg",
@@ -3826,7 +3852,13 @@ def process_storyboard(
     meta_path.write_text(json.dumps(voice_meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     extra_srt_dirs = [target_storyboard.parent] if target_storyboard.parent != resolved_out_dir else None
-    subs = export_subtitles(voice_meta, resolved_out_dir, extra_en_srt_dirs=extra_srt_dirs)
+    en_srt_name = resolve_en_srt_filename(target_storyboard, episode_id)
+    subs = export_subtitles(
+        voice_meta,
+        resolved_out_dir,
+        extra_en_srt_dirs=extra_srt_dirs,
+        en_srt_filename=en_srt_name,
+    )
     master_out_path = resolved_out_dir / master_name
     mix_res = mix_master_audio(
         voice_meta=voice_meta,

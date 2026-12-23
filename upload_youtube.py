@@ -225,10 +225,49 @@ def run_upload_with_retries(
     return last_rc
 
 
+def _probe_video_duration(video_path: Path) -> float | None:
+    """Return MP4 duration in seconds via ffprobe, or None if unavailable."""
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return float(proc.stdout.strip())
+    except Exception:
+        pass
+    return None
+
+
+def _read_srt_end_seconds(srt_path: Path) -> float | None:
+    """Return the last cue end timestamp (seconds) from an SRT file."""
+    txt = srt_path.read_text(encoding="utf-8-sig", errors="replace")
+    matches = re.findall(
+        r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})",
+        txt,
+    )
+    if not matches:
+        return None
+    last = matches[-1]
+    return int(last[4]) * 3600 + int(last[5]) * 60 + int(last[6]) + int(last[7]) / 1000.0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Upload finished video to YouTube via youtubeuploader.")
     parser.add_argument("--video", required=True, type=Path, help="Path to the finished MP4 file.")
     parser.add_argument("--md", type=Path, default=None, help="Path to video-{HHMM}.md (defaults to <video>.md).")
+    parser.add_argument("--captions", type=Path, default=None, help="Optional SRT caption path (auto-detects <video_stem>.en.srt next to MP4).")
     parser.add_argument("--privacy", default="public", choices=["public", "unlisted", "private"], help="YouTube privacy status (default: public).")
     parser.add_argument("--category-id", default="28", help="YouTube category ID (default: 28 = Science & Technology).")
     parser.add_argument("--language", default="zh-Hans", help="Video language (default: zh-Hans).")
@@ -271,6 +310,30 @@ def main() -> int:
     out_json_path = video_path.parent / f"youtube-uploaded-{video_path.stem.split('-')[-1]}.json"
 
     uploader_bin = YOUTUBE_UPLOADER_BIN if Path(YOUTUBE_UPLOADER_BIN).exists() else "youtubeuploader"
+    # Auto-detect collision-free per-episode caption <stem>.en.srt and validate duration match
+    caption_path: Path | None = None
+    if args.captions is not None:
+        caption_path = args.captions.expanduser().resolve()
+        if not caption_path.is_file():
+            print(f"ERROR: Captions file not found: {caption_path}", file=sys.stderr)
+            return 1
+    else:
+        cand = video_path.parent / f"{video_path.stem}.en.srt"
+        if cand.is_file():
+            caption_path = cand
+    if caption_path is not None:
+        vid_dur = _probe_video_duration(video_path)
+        srt_end = _read_srt_end_seconds(caption_path)
+        if srt_end is None:
+            print(f"ERROR: Invalid SRT timestamps in {caption_path}", file=sys.stderr)
+            return 1
+        if vid_dur is not None and abs(srt_end - vid_dur) > 3.0:
+            print(
+                f"ERROR: SRT duration mismatch: {caption_path.name} ends at {srt_end:.2f}s vs video {vid_dur:.2f}s (> 3.0s diff); aborting to prevent wrong-episode caption!",
+                file=sys.stderr,
+            )
+            return 1
+
     cmd = [
         uploader_bin,
         "-secrets", str(secrets_path),
@@ -283,6 +346,8 @@ def main() -> int:
         "-language", args.language,
         "-chunksize", str(args.chunk_size),
     ]
+    if caption_path is not None:
+        cmd.extend(["-caption", str(caption_path)])
     if args.no_notify:
         cmd.append("-notify=false")
     if args.playlist_id:
@@ -312,6 +377,10 @@ def main() -> int:
     if out_json_path.is_file():
         try:
             uploaded = json.loads(out_json_path.read_text(encoding="utf-8"))
+            if caption_path is not None:
+                uploaded["captions_file"] = str(caption_path)
+                uploaded["captions_mounted"] = True
+                out_json_path.write_text(json.dumps(uploaded, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             vid = uploaded.get("id")
             if vid:
                 print(f"YouTube URL: https://youtube.com/shorts/{vid}")

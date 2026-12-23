@@ -141,6 +141,29 @@ MIN_FINAL_PAUSE_AFTER_MS = 350
 AI_UI_TEXT_RISK_RE = re.compile(
     r"(?:高清屏幕文字|密集(?:参数|文字|菜单)|手机设置页(?:截图|文字|界面)|系统设置(?:菜单|界面)|参数(?:表|页)(?:截图|文字)|菜单列表文字)"
 )
+# Non-CLI/non-code scenes must NOT be routed into TerminalLog
+NON_CLI_TERMINAL_RISK_RE = re.compile(
+    r"(?:手机设置|指纹设置|布光|实拍|核对清单|人工终审|合同终审|开关路径|点击设置|菜单路径|防闪烁|亮度调节|护眼)"
+)
+TITLE_COUNT_RE = re.compile(r"(?:认准|锁定|记住|看这|只需|必查|就这)\s*([2-9]|[二三四五六七八九两])\s*(?:个|项|条|步|类|款)")
+_ZH_NUM_VAL = {"两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+EN_NUM_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?%?")
+
+
+def validate_en_srt_alignment(zh_lines: list[str], en_lines: list[str]) -> list[str]:
+    """Check numeric/punctuation alignment between Chinese narration lines and English SRT lines."""
+    issues: list[str] = []
+    if len(zh_lines) != len(en_lines):
+        issues.append(f"中英字幕条目数不一致（zh={len(zh_lines)} vs en={len(en_lines)}）")
+    for idx, (zh, en) in enumerate(zip(zh_lines, en_lines)):
+        zh_nums = Counter(EN_NUM_TOKEN_RE.findall(zh))
+        en_nums = Counter(EN_NUM_TOKEN_RE.findall(en))
+        missing = zh_nums - en_nums
+        if missing:
+            issues.append(f"subtitles[{idx}] 英文疑似漏译数字：{dict(missing)}（zh='{zh}' / en='{en}'）")
+        if ("？" in zh or "?" in zh) and "?" not in en:
+            issues.append(f"subtitles[{idx}] 中文含问号但英文缺少 '?'（en='{en}'）")
+    return issues
 
 
 def _collect_visual_strings(obj: Any, skip_keys: set[str] | None = None) -> list[tuple[str, str]]:
@@ -261,7 +284,7 @@ class Linter:
     def warn(self, path: str, message: str) -> None:
         self.warnings.append({"level": "WARN", "path": path, "message": message})
 
-    def validate(self, data: Any, script_path: Path | None = None) -> None:
+    def validate(self, data: Any, script_path: Path | None = None, storyboard_path: Path | None = None) -> None:
         if not isinstance(data, dict):
             self.error("$", "根节点必须是 JSON 对象")
             return
@@ -445,6 +468,25 @@ class Linter:
                     self.warn(f"{prefix}.visualTemplate", "第 1 幕建议使用 HookImpact / HeroMetric / EvidenceCard 制造前 3 秒钩子")
                 if idx == len(scenes) - 1 and tpl == "ActionCard":
                     self.warn(f"{prefix}.visualTemplate", "尾幕使用 ActionCard 易出现『总结清单』滑走信号，建议改用 CompareSplit / HeroMetric / HookImpact 强结论快刀收尾")
+                if tpl == "TerminalLog":
+                    tprops_tl = scene.get("templateProps") if isinstance(scene.get("templateProps"), dict) else scene.get("props")
+                    tl_text = " ".join(
+                        str(x)
+                        for x in (
+                            scene.get("zone1Title", ""),
+                            scene.get("visualDirection", ""),
+                            (tprops_tl.get("title", "") if isinstance(tprops_tl, dict) else ""),
+                        )
+                    )
+                    if NON_CLI_TERMINAL_RISK_RE.search(tl_text) and not re.search(
+                        r"终端|命令行|CLI|Shell|Python|JSON|API|脚本|代码|日志|git|curl",
+                        tl_text,
+                        re.IGNORECASE,
+                    ):
+                        self.error(
+                            f"{prefix}.visualTemplate",
+                            "禁止将手机设置/实拍技巧/人工核对清单强套 TerminalLog 终端模板，请改用 SettingsSpecCard / ActionCard / DocZoomFocus",
+                        )
                 prev_template = tpl
 
             narration = scene.get("narration")
@@ -570,6 +612,12 @@ class Linter:
                             self.error(
                                 f"{prefix}.asset.focusTarget",
                                 "DocZoomFocus 必须标明推镜高亮的目标文本/区域 (focusTarget)",
+                            )
+                        norm_doc_p = normalize_static_bank_path(asset.get("path", ""))
+                        if atype in {"image_bank", "broll_video", "icon_3d"} or norm_doc_p.startswith(STATIC_BANK_PREFIX):
+                            self.error(
+                                f"{prefix}.asset",
+                                "DocZoomFocus 严禁绑定 static_bank AI 氛围图/挂锁实拍图作为标注底图（易导致悬空红黄标框），请提供真实 ui_mockup/doc_screenshot 或改用 SettingsSpecCard",
                             )
                     if tpl == "VisualMetaphor":
                         if norm_path.lower().endswith(RASTER_PHOTO_EXTS):
@@ -851,6 +899,24 @@ class Linter:
                             f"{prefix}.templateProps.highlightRow",
                             f"SettingsSpecCard 直接聚焦第 {hl_row + 1} 项且未配 highlightSequence，易抢跑，请补全 highlightSequence 按口播先后依次切换高亮",
                         )
+                # Title numeric count vs list length consistency (e.g. "认准2个标签" with 3 rows)
+                list_items = tprops_raw.get("rows") or tprops_raw.get("steps") or tprops_raw.get("collageItems")
+                if isinstance(list_items, list) and list_items:
+                    title_str = str(
+                        scene.get("zone1Title")
+                        or tprops_raw.get("title")
+                        or tprops_raw.get("headerTitle")
+                        or ""
+                    )
+                    m_cnt = TITLE_COUNT_RE.search(title_str)
+                    if m_cnt:
+                        raw_n = m_cnt.group(1)
+                        expected_n = int(raw_n) if raw_n.isdigit() else _ZH_NUM_VAL.get(raw_n, 0)
+                        if expected_n > 0 and expected_n != len(list_items):
+                            self.error(
+                                f"{prefix}",
+                                f"卡片标题数字与列表条数矛盾：标题写明「{m_cnt.group(0)}」（期望 {expected_n} 条），但实际列表有 {len(list_items)} 条；避坑项请独立为 footerNote/警示条",
+                            )
                 dyn_range = tprops_raw.get("dynamicRange")
                 if dyn_range is not None:
                     for static_field in ("metricLabel", "badgeText", "warningLabel", "caption", "footerText"):
@@ -1238,6 +1304,44 @@ class Linter:
                 "平台归属漏标违规：涉及「防闪烁 / 类 DC 调光」但全片未点明「安卓」等对应机型",
             )
 
+        # Validate zh<->en subtitle numeric/punctuation alignment per scene
+        for idx_s, sc_s in enumerate(scenes):
+            if not isinstance(sc_s, dict) or not isinstance(sc_s.get("subtitles"), list):
+                continue
+            zh_list = [str(x.get("zh") or "") for x in sc_s["subtitles"] if isinstance(x, dict)]
+            en_list = [str(x.get("en") or "") for x in sc_s["subtitles"] if isinstance(x, dict)]
+            if zh_list and en_list:
+                for align_issue in validate_en_srt_alignment(zh_list, en_list):
+                    self.warn(f"$.scenes[{idx_s}].subtitles", f"字幕对齐提醒：{align_issue}")
+
+        # Same-day cross-session asset_id / image_bank mutual-exclusion check
+        if storyboard_path is not None and storyboard_path.parent.is_dir() and used_image_bank_paths:
+            for sib in sorted(storyboard_path.parent.glob("storyboard-*.json")):
+                if sib.resolve() == storyboard_path.resolve():
+                    continue
+                try:
+                    sib_data = json.loads(sib.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                sib_assets: set[str] = set()
+                for s_sc in sib_data.get("scenes") or []:
+                    if not isinstance(s_sc, dict):
+                        continue
+                    s_asset = s_sc.get("asset")
+                    if isinstance(s_asset, dict) and s_asset.get("path"):
+                        sib_assets.add(normalize_static_bank_path(s_asset["path"]))
+                    s_tp = s_sc.get("templateProps") or s_sc.get("props")
+                    if isinstance(s_tp, dict):
+                        for k in ("imageBankPath", "bgImagePath", "brollVideoPath"):
+                            if s_tp.get(k):
+                                sib_assets.add(normalize_static_bank_path(s_tp[k]))
+                for cur_p, cur_ref in used_image_bank_paths.items():
+                    if cur_p in sib_assets:
+                        self.error(
+                            cur_ref,
+                            f"同日跨场次撞图拦截：素材 '{cur_p}' 已被同日另一场分镜 {sib.name} 使用，请更换其他 image_bank 素材",
+                        )
+
         if script_path is not None:
             if not script_path.exists():
                 self.error("--script", f"找不到指定的口播定稿文件: {script_path}")
@@ -1320,7 +1424,7 @@ def main() -> int:
 
     allowed_templates = load_allowed_templates(args.registry)
     linter = Linter(allowed_templates=allowed_templates)
-    linter.validate(data, script_path=args.script)
+    linter.validate(data, script_path=args.script, storyboard_path=args.storyboard)
 
     passed = len(linter.errors) == 0 and (not args.strict or len(linter.warnings) == 0)
 

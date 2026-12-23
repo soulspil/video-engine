@@ -99,8 +99,11 @@ const buildStepPath = (coords: ReadonlyArray<{ x: number; y: number }>): string 
   return d;
 };
 
-const formatValue = (v: number): string => {
+const formatValue = (v: number, forceDecimals?: number): string => {
   if (!Number.isFinite(v)) return "0";
+  if (typeof forceDecimals === "number") {
+    return v.toFixed(forceDecimals);
+  }
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 };
 
@@ -182,7 +185,8 @@ export const DataTrendChart: React.FC<DataTrendChartProps> = ({
     const roughStep = (span * 1.18) / 4;
     const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
     const norm = roughStep / mag;
-    const niceStep = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    // Avoid 2.5 step factor which produces mixed 12.5 / 37.5 decimals alongside integers
+    const niceStep = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
     const niceMax = Math.ceil((rawMax * 1.12) / niceStep) * niceStep;
     const explicitIdx = safePoints.findIndex((p) => p.highlight);
     let maxIdx = 0;
@@ -414,34 +418,40 @@ export const DataTrendChart: React.FC<DataTrendChartProps> = ({
               </defs>
 
               {/* Horizontal grid lines & Y ticks */}
-              {gridLevels.map((lvl, idx) => {
-                const y = padT + plotH * (1 - lvl);
-                const tickVal = minVal + (maxVal - minVal) * lvl;
-                return (
-                  <g key={idx}>
-                    <line
-                      x1={padL}
-                      y1={y}
-                      x2={svgW - padR}
-                      y2={y}
-                      stroke={idx === 0 ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.08)"}
-                      strokeWidth={idx === 0 ? 1.5 : 1}
-                      strokeDasharray={idx === 0 ? undefined : "5 8"}
-                    />
-                    <text
-                      x={padL - 12}
-                      y={y + 6}
-                      textAnchor="end"
-                      fill={COLORS.textSecondary}
-                      fontFamily={FONT_FAMILY.mono}
-                      fontSize={18}
-                      fontWeight={600}
-                    >
-                      {formatValue(tickVal)}
-                    </text>
-                  </g>
-                );
-              })}
+              {(() => {
+                const tickVals = gridLevels.map((lvl) => minVal + (maxVal - minVal) * lvl);
+                const hasFrac = tickVals.some((tv) => Math.abs(tv - Math.round(tv)) > 0.01);
+                const tickDecimals = hasFrac ? 1 : 0;
+                const tickUnit = unit && unit.length <= 3 ? unit : "";
+                return gridLevels.map((lvl, idx) => {
+                  const y = padT + plotH * (1 - lvl);
+                  const tickVal = tickVals[idx];
+                  return (
+                    <g key={idx}>
+                      <line
+                        x1={padL}
+                        y1={y}
+                        x2={svgW - padR}
+                        y2={y}
+                        stroke={idx === 0 ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.08)"}
+                        strokeWidth={idx === 0 ? 1.5 : 1}
+                        strokeDasharray={idx === 0 ? undefined : "5 8"}
+                      />
+                      <text
+                        x={padL - 12}
+                        y={y + 6}
+                        textAnchor="end"
+                        fill={COLORS.textSecondary}
+                        fontFamily={FONT_FAMILY.mono}
+                        fontSize={18}
+                        fontWeight={600}
+                      >
+                        {`${formatValue(tickVal, tickDecimals)}${tickUnit}`}
+                      </text>
+                    </g>
+                  );
+                });
+              })()}
 
               {yAxisLabel ? (
                 <text

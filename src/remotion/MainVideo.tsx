@@ -848,6 +848,7 @@ const renderSceneTemplate = (
       const p: DiagramFlowProps = {
         nodes: rawNodes,
         ...(propsObj as Partial<DiagramFlowProps>),
+        captions: scene.audio?.captions,
         durationInFrames: sceneFrames,
       };
       return <DiagramFlow {...p} />;

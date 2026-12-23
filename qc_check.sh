@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 if [ "$#" -lt 1 ]; then
   echo "Usage: $0 <video_path> [qc_frames_dir] [voice_meta_or_storyboard_json]" >&2
@@ -40,30 +41,64 @@ ffmpeg -v info -i "$VIDEO_PATH" \
 COLD_OPEN_FAILS=0
 COLD_OPEN_MEAN="$(ffmpeg -v info -t 0.5 -i "$VIDEO_PATH" -af "volumedetect" -f null - 2>&1 | awk '/mean_volume:/ {print $(NF-1); exit}' || true)"
 if [ -n "$COLD_OPEN_MEAN" ]; then
-  COLD_OPEN_OK="$(awk -v v="$COLD_OPEN_MEAN" 'BEGIN {print (v >= -22.0) ? 1 : 0}')"
+  COLD_OPEN_OK="$(awk -v v="$COLD_OPEN_MEAN" 'BEGIN {print (v >= -22.0 && v <= -14.0) ? 1 : 0}')"
   if [ "$COLD_OPEN_OK" -eq 1 ]; then
-    echo "[OK] Cold-open 0~0.5s mean_volume = ${COLD_OPEN_MEAN} dB (>= -22.0 dB, zero dead-air)"
-  else
+    echo "[OK] Cold-open 0~0.5s mean_volume = ${COLD_OPEN_MEAN} dB (target -22.0 ~ -14.0 dB)"
+  elif awk -v v="$COLD_OPEN_MEAN" 'BEGIN {exit !(v < -22.0)}'; then
     echo "[FAIL] Cold-open 0~0.5s mean_volume = ${COLD_OPEN_MEAN} dB < -22.0 dB (silent intro detected)"
     COLD_OPEN_FAILS=1
+  else
+    echo "[WARN] Cold-open 0~0.5s mean_volume = ${COLD_OPEN_MEAN} dB > -14.0 dB (hot abrupt opening)"
   fi
 else
   echo "[WARN] Could not measure cold-open 0~0.5s mean_volume"
 fi
 
-PACING_FAILS=0
-STRICT_PACING="${QC_STRICT_PACING:-0}"
+# Mid-sentence/pre-tail silence guard (-35dB, >=0.35s)
+SILENCE_FAILS=0
+VIDEO_DUR_S="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$VIDEO_PATH" 2>/dev/null || echo "0")"
+MID_SILENCE_OUT="$(ffmpeg -v info -i "$VIDEO_PATH" -af "silencedetect=noise=-35dB:d=0.35" -f null - 2>&1 | awk -v dur="$VIDEO_DUR_S" '
+  /silence_start:/ { s=$NF }
+  /silence_end:/ {
+    e=$(NF-3); d=$NF;
+    if (dur+0 > 0 && e+0 < dur - 0.5) {
+      printf "mid_silence start=%.3fs end=%.3fs dur=%.3fs\n", s, e, d
+    }
+  }
+' || true)"
+if [ -n "$MID_SILENCE_OUT" ]; then
+  echo "$MID_SILENCE_OUT"
+  echo "[FAIL] Mid-video silence >= 0.35s detected (<= -35dB)"
+  SILENCE_FAILS=1
+else
+  echo "[OK] No mid-video silence >= 0.35s detected"
+fi
 
-LRA_VAL="$(ffmpeg -v info -i "$VIDEO_PATH" -af "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json" -f null - 2>&1 | awk -F'"' '/"input_lra"/ {print $4; exit}' || true)"
+PACING_FAILS=0
+STRICT_PACING="${QC_STRICT_PACING:-1}"
+
+LN_JSON="$(ffmpeg -v info -i "$VIDEO_PATH" -af "loudnorm=I=-14.5:TP=-1.2:LRA=11:print_format=json" -f null - 2>&1 || true)"
+LRA_VAL="$(echo "$LN_JSON" | awk -F'"' '/"input_lra"/ {print $4; exit}' || true)"
+TP_VAL="$(echo "$LN_JSON" | awk -F'"' '/"input_tp"/ {print $4; exit}' || true)"
+if [ -n "$TP_VAL" ]; then
+  if awk -v v="$TP_VAL" 'BEGIN { exit !(v+0 <= -1.0) }'; then
+    echo "[OK] True Peak = ${TP_VAL} dBTP (<= -1.0 dBTP)"
+  else
+    echo "[FAIL] True Peak = ${TP_VAL} dBTP > -1.0 dBTP (transcode clipping risk)"
+    PACING_FAILS=$((PACING_FAILS + 1))
+  fi
+fi
 if [ -n "$LRA_VAL" ]; then
   if awk -v v="$LRA_VAL" 'BEGIN { exit !(v+0 >= 4.0) }'; then
     echo "[OK] Audio dynamic range LRA = ${LRA_VAL} LU (>= 4.0 LU)"
+  elif awk -v v="$LRA_VAL" 'BEGIN { exit !(v+0 >= 3.5) }'; then
+    echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (3.5~4.0 LU warning, target >= 4.0 LU)"
   else
     if [ "$STRICT_PACING" = "1" ]; then
-      echo "[FAIL] Audio dynamic range LRA = ${LRA_VAL} LU (< 4.0 LU, voice sounds flat)"
+      echo "[FAIL] Audio dynamic range LRA = ${LRA_VAL} LU (< 3.5 LU, voice over-compressed)"
       PACING_FAILS=$((PACING_FAILS + 1))
     else
-      echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (< 4.0 LU, viral target >= 4.0 LU)"
+      echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (< 3.5 LU, viral target >= 4.0 LU)"
     fi
   fi
 fi
@@ -71,6 +106,9 @@ fi
 SCENE_CUTS="$(ffmpeg -v info -i "$VIDEO_PATH" -vf "select='gt(scene,0.25)',showinfo" -f null - 2>&1 | grep -c "pts_time:" || true)"
 if [ "${SCENE_CUTS:-0}" -ge 6 ]; then
   echo "[OK] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (>= 6)"
+elif [ "${SCENE_CUTS:-0}" -eq 0 ] && [ "$STRICT_PACING" = "1" ]; then
+  echo "[FAIL] Visual scene cuts (gt(scene,0.25)) = 0 (static pacing, zero cuts)"
+  PACING_FAILS=$((PACING_FAILS + 1))
 else
   if [ "$STRICT_PACING" = "1" ]; then
     echo "[FAIL] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (< 6, pacing too static)"
@@ -138,7 +176,7 @@ fi
 META_EXIT=0
 if [ -n "$META_JSON" ] && [ -f "$META_JSON" ]; then
   echo "Checking metadata: $META_JSON"
-  "$VENV_PY" - "$META_JSON" "$QC_DIR" "$VIDEO_DIR" "$HHMM" <<'PYEOF' || META_EXIT=$?
+  "$VENV_PY" - "$META_JSON" "$QC_DIR" "$VIDEO_DIR" "$HHMM" "$VIDEO_DUR_S" "$VIDEO_BASE" <<'PYEOF' || META_EXIT=$?
 import json
 import math
 import re
@@ -151,6 +189,9 @@ meta_path = Path(sys.argv[1])
 qc_dir = Path(sys.argv[2])
 video_dir = Path(sys.argv[3])
 hhmm = sys.argv[4]
+video_dur_s = float(sys.argv[5] or 0.0)
+video_base = sys.argv[6]
+video_stem = Path(video_base).stem
 try:
     data = json.loads(meta_path.read_text(encoding="utf-8"))
 except Exception as exc:
@@ -330,6 +371,8 @@ if isinstance(scenes, list):
                 fails += 1
 
 en_srt_cands = [
+    video_dir / f"{video_stem}.en.srt",
+    meta_path.parent / f"{video_stem}.en.srt",
     video_dir / "en.srt",
     meta_path.parent / "en.srt",
     meta_path.parent.parent / "en.srt",
@@ -342,11 +385,24 @@ if en_srt_found is not None:
         fails += 1
     else:
         txt_srt = raw_bytes.decode("utf-8", errors="replace")
-        if re.search(r"\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}", txt_srt):
-            print(f"[OK] en.srt valid UTF-8 (no BOM) with standard comma ms timestamps: {en_srt_found}")
+        ts_matches = re.findall(r"(\d{2}):(\d{2}):(\d{2}),(\d{3}) --> (\d{2}):(\d{2}):(\d{2}),(\d{3})", txt_srt)
+        if ts_matches:
+            last = ts_matches[-1]
+            srt_end_s = int(last[4]) * 3600 + int(last[5]) * 60 + int(last[6]) + int(last[7]) / 1000.0
+            if video_dur_s > 0 and abs(srt_end_s - video_dur_s) > 3.0:
+                print(f"[FAIL] SRT duration mismatch: {en_srt_found.name} ends at {srt_end_s:.2f}s vs video {video_dur_s:.2f}s (diff > 3.0s)")
+                fails += 1
+            else:
+                print(f"[OK] {en_srt_found.name} valid UTF-8 (no BOM), end={srt_end_s:.2f}s vs video={video_dur_s:.2f}s")
+            if en_srt_found.name == "en.srt":
+                print(f"[WARN] Legacy bare filename 'en.srt' detected; migrate to '{video_stem}.en.srt' to avoid dual-slot overwrite")
+                warns += 1
         else:
-            print(f"[FAIL] en.srt missing standard comma ms timestamps: {en_srt_found}")
+            print(f"[FAIL] {en_srt_found} missing standard comma ms timestamps")
             fails += 1
+else:
+    print(f"[FAIL] External English subtitle not found (expected {video_stem}.en.srt)")
+    fails += 1
 
 # 2. Inter-scene breath pauses >= 350ms (0.4s target)
 pause_ms_list = []
@@ -624,7 +680,7 @@ else
   echo "[SKIP] No voice_meta*.json or storyboard*.json found near $VIDEO_PATH (optional Step 5 skipped)."
 fi
 
-if [ "$STAGE_FREEZE_FAILS" -ne 0 ] || [ "$COLD_OPEN_FAILS" -ne 0 ] || [ "$META_EXIT" -ne 0 ] || [ "$PACING_FAILS" -ne 0 ]; then
-  echo "[FAIL] Overall qc_check.sh failed (STAGE_FREEZE_FAILS=$STAGE_FREEZE_FAILS, COLD_OPEN_FAILS=$COLD_OPEN_FAILS, META_EXIT=$META_EXIT, PACING_FAILS=$PACING_FAILS)"
+if [ "$STAGE_FREEZE_FAILS" -ne 0 ] || [ "$COLD_OPEN_FAILS" -ne 0 ] || [ "$SILENCE_FAILS" -ne 0 ] || [ "$META_EXIT" -ne 0 ] || [ "$PACING_FAILS" -ne 0 ]; then
+  echo "[FAIL] Overall qc_check.sh failed (STAGE_FREEZE_FAILS=$STAGE_FREEZE_FAILS, COLD_OPEN_FAILS=$COLD_OPEN_FAILS, SILENCE_FAILS=$SILENCE_FAILS, META_EXIT=$META_EXIT, PACING_FAILS=$PACING_FAILS)"
   exit 1
 fi

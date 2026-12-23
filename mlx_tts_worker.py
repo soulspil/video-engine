@@ -119,7 +119,7 @@ _FRAC_UNIT_SPOKEN = {
 
 
 TECH_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
-    (r"(?<![A-Za-z])wi[-–—]fi(?![A-Za-z])", "WiFi"),
+    (r"(?<![A-Za-z])wi[-–—]?fi(?![A-Za-z])", "歪派"),
     (r"(?<![A-Za-z])macOS(?![A-Za-z])", "Mac OS"),
     (r"(?<![A-Za-z])iPadOS(?![A-Za-z])", "iPad OS"),
     (r"(?<![A-Za-z])ChatGPT(?![A-Za-z])", "Chat GPT"),
@@ -130,6 +130,12 @@ TECH_PRONUNCIATION_MAP: tuple[tuple[str, str], ...] = (
     (r"(?<![A-Za-z])AirDrop(?![A-Za-z])", "Air Drop"),
     (r"(?<![A-Za-z])Type[-–—]?C(?![A-Za-z])", "Type C"),
     (r"(?<![A-Za-z])USB[-–—]?C(?![A-Za-z])", "USB C"),
+    (r"标识", "标十"),
+    (r"深度推理", "深度，推理"),
+    (r"扫描全能王", "，扫描全能王"),
+    (r"美图设计室", "，美图设计室"),
+    (r"重跑一次", "重跑，一次"),
+    (r"(?<![A-Za-z])([A-Za-z])盘(?=[和与跟或、,，]|$)", r"\1 盘"),
 )
 
 
@@ -627,12 +633,12 @@ def _vad_compress_single_wav(
     out_wav: Path,
     vad_model: Any,
     get_speech_timestamps: Any,
-    lead_pad_ms: float = 20.0,
-    tail_pad_ms: float = 35.0,
-    comma_max_ms: float = 135.0,
-    comma_target_ms: float = 105.0,
-    breath_max_ms: float = 230.0,
-    breath_target_ms: float = 175.0,
+    lead_pad_ms: float = 15.0,
+    tail_pad_ms: float = 25.0,
+    comma_max_ms: float = 130.0,
+    comma_target_ms: float = 100.0,
+    breath_max_ms: float = 210.0,
+    breath_target_ms: float = 160.0,
     fade_ms: float = 15.0,
 ) -> dict[str, Any]:
     """Compress excess silences using silero-vad while preserving natural comma (~135ms) and breath (~205ms) pauses."""

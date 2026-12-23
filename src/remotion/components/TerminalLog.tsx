@@ -34,6 +34,8 @@ export interface TerminalLogProps {
   lines: readonly (string | TerminalLogEntry)[];
   /** 底部状态栏总结 */
   summaryBadge?: string;
+  /** 可选顶栏状态角标（默认不显示，避免硬编码无关 LIVE STREAM） */
+  statusBadge?: string;
   /** 强调色 */
   accentColor?: string;
   /** 当前幕总帧数 */
@@ -74,11 +76,46 @@ const STATUS_STYLE: Record<
  * TerminalLog：命令行/AI 对话打字机实时流式输出组件。
  * 带光标闪烁、逐行流式打字与 PASS / ALERT 状态徽章，严格置于 Zone 2 (22%-75%)。
  */
+const parseTerminalLine = (item: string | TerminalLogEntry): TerminalLogEntry => {
+  if (typeof item !== "string") {
+    if (item.status && item.status !== "INFO") return item;
+    const m = item.text.trim().match(/^\[(ALERT|ERROR|FAIL|WARN|WARNING|PASS|OK|INFO)\]\s*(.*)$/i);
+    if (m) {
+      const rawTag = m[1].toUpperCase();
+      const mapped: TerminalStatus =
+        rawTag === "ALERT" || rawTag === "ERROR" || rawTag === "FAIL"
+          ? "ALERT"
+          : rawTag === "WARN" || rawTag === "WARNING"
+            ? "WARN"
+            : rawTag === "PASS" || rawTag === "OK"
+              ? "PASS"
+              : "INFO";
+      return { ...item, text: m[2] || item.text, status: mapped };
+    }
+    return item;
+  }
+  const m = item.trim().match(/^\[(ALERT|ERROR|FAIL|WARN|WARNING|PASS|OK|INFO)\]\s*(.*)$/i);
+  if (m) {
+    const rawTag = m[1].toUpperCase();
+    const mapped: TerminalStatus =
+      rawTag === "ALERT" || rawTag === "ERROR" || rawTag === "FAIL"
+        ? "ALERT"
+        : rawTag === "WARN" || rawTag === "WARNING"
+          ? "WARN"
+          : rawTag === "PASS" || rawTag === "OK"
+            ? "PASS"
+            : "INFO";
+    return { text: m[2] || item, status: mapped };
+  }
+  return { text: item, status: "INFO" };
+};
+
 export const TerminalLog: React.FC<TerminalLogProps> = ({
-  title = "terminal · live-agent",
+  title = "terminal · cli",
   command = "run --verify-output",
   lines,
   summaryBadge,
+  statusBadge,
   accentColor = COLORS.accentBlue,
   durationInFrames: propDurationInFrames,
 }) => {
@@ -88,11 +125,9 @@ export const TerminalLog: React.FC<TerminalLogProps> = ({
 
   const normalizedLines: TerminalLogEntry[] = useMemo(
     () =>
-      (lines.length > 0 ? lines : [{ text: "等待任务输入...", status: "INFO" as const }])
+      (lines.length > 0 ? lines : [{ text: "等待任务输入", status: "INFO" as const }])
         .slice(0, 6)
-        .map((item): TerminalLogEntry =>
-          typeof item === "string" ? { text: item, status: "INFO" } : item
-        ),
+        .map(parseTerminalLine),
     [lines]
   );
 
@@ -166,25 +201,27 @@ export const TerminalLog: React.FC<TerminalLogProps> = ({
               </span>
             </div>
 
-            <div
-              style={{
-                padding: "5px 14px",
-                borderRadius: 999,
-                backgroundColor: COLORS.accentBlueBg,
-                border: `1px solid ${COLORS.accentBlueBorder}`,
-              }}
-            >
-              <span
+            {statusBadge ? (
+              <div
                 style={{
-                  fontFamily: FONT_FAMILY.mono,
-                  fontSize: 17,
-                  fontWeight: 700,
-                  color: accentColor,
+                  padding: "5px 14px",
+                  borderRadius: 999,
+                  backgroundColor: COLORS.accentBlueBg,
+                  border: `1px solid ${COLORS.accentBlueBorder}`,
                 }}
               >
-                LIVE STREAM
-              </span>
-            </div>
+                <span
+                  style={{
+                    fontFamily: FONT_FAMILY.zh,
+                    fontSize: 17,
+                    fontWeight: 700,
+                    color: accentColor,
+                  }}
+                >
+                  {statusBadge}
+                </span>
+              </div>
+            ) : null}
           </div>
 
           {/* 命令行输入区 */}
@@ -265,6 +302,9 @@ export const TerminalLog: React.FC<TerminalLogProps> = ({
                   })
                 : 0;
 
+              if (!started) {
+                return null;
+              }
               return (
                 <div
                   key={idx}
@@ -281,7 +321,7 @@ export const TerminalLog: React.FC<TerminalLogProps> = ({
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 16,
-                    opacity: started ? 1 : 0.18,
+                    opacity: 1,
                   }}
                 >
                   <div
@@ -290,11 +330,11 @@ export const TerminalLog: React.FC<TerminalLogProps> = ({
                       fontSize: 27,
                       fontWeight: 700,
                       lineHeight: 1.38,
-                      color: started ? COLORS.textPrimary : COLORS.textSecondary,
+                      color: COLORS.textPrimary,
                       flex: 1,
                     }}
                   >
-                    {started ? chars.slice(0, visibleCount).join("") : "…"}
+                    {chars.slice(0, visibleCount).join("")}
                     {(isTyping || (isActiveRow && idx === normalizedLines.length - 1)) &&
                     cursorVisible ? (
                       <span
