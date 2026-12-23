@@ -715,8 +715,9 @@ def main() -> int:
     parser.add_argument("--settle-seconds", type=float, default=3.0, help="Seconds to wait before clicking Post (default: 3.0).")
     parser.add_argument("--draft-only", action="store_true", help="Fill text and upload images, then stop without clicking Post.")
     parser.add_argument("--self-comment", default="", help="Optional explicit self-comment text (overrides <!-- SELF_COMMENT --> and auto generation).")
-    parser.add_argument("--no-self-comment", action="store_true", help="Disable automatic self-comment after publishing.")
-    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll for comment box readiness (default: 300).")
+    parser.add_argument("--enable-self-comment", action="store_true", help="Opt in to automatic self-comment after publishing (default: disabled; use post_self_comment.py after manual confirmation).")
+    parser.add_argument("--no-self-comment", action="store_true", help="Deprecated no-op; self-comment is now disabled by default.")
+    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll for comment box readiness when --enable-self-comment is set (default: 300).")
     parser.add_argument("--keep-receipt", action="store_true", help="Keep youtube-post-*.json receipt file after successful publish.")
     parser.add_argument("--dry-run", action="store_true", help="Parse Markdown and check images without opening browser.")
     mode_group = parser.add_mutually_exclusive_group()
@@ -797,7 +798,7 @@ def main() -> int:
 
         comment_text = ""
         comment_source = "disabled"
-        if not args.no_self_comment and not args.draft_only:
+        if args.enable_self_comment and not args.no_self_comment and not args.draft_only:
             import self_comment as _self_comment
 
             comment_text, comment_source = _self_comment.extract_or_generate_self_comment(

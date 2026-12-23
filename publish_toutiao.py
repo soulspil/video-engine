@@ -266,8 +266,9 @@ def main() -> int:
     parser.add_argument("--settle-seconds", type=int, default=10, help="Seconds to stay on draft page after setting covers before publish (default: 10).")
     parser.add_argument("--draft-only", action="store_true", help="Fill triple covers and declaration, wait settle-seconds, then stop without clicking Publish.")
     parser.add_argument("--self-comment", default="", help="Optional explicit self-comment text (overrides <!-- SELF_COMMENT --> and auto generation).")
-    parser.add_argument("--no-self-comment", action="store_true", help="Disable automatic self-comment after approval.")
-    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll Toutiao review status before commenting (default: 300).")
+    parser.add_argument("--enable-self-comment", action="store_true", help="Opt in to automatic self-comment after approval (default: disabled; use post_self_comment.py after manual confirmation).")
+    parser.add_argument("--no-self-comment", action="store_true", help="Deprecated no-op; self-comment is now disabled by default.")
+    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll Toutiao review status when --enable-self-comment is set (default: 300).")
     parser.add_argument("--skip-finalize", action="store_true", help="Only run Wechatsync draft sync; skip Playwright cover/publish step.")
     parser.add_argument("--headless", action="store_true", help="Run Playwright Chrome headlessly during finalize/direct step.")
     parser.add_argument("--keep-receipt", action="store_true", help="Keep toutiao-synced-*.json receipt file after successful publish.")
@@ -302,7 +303,7 @@ def main() -> int:
 
     comment_text = ""
     comment_source = "disabled"
-    if not args.no_self_comment and not args.draft_only and not args.skip_finalize:
+    if args.enable_self_comment and not args.no_self_comment and not args.draft_only and not args.skip_finalize:
         import self_comment as _self_comment
 
         comment_text, comment_source = _self_comment.extract_or_generate_self_comment(

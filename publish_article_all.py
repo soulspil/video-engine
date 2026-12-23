@@ -515,8 +515,9 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Dry-run without publishing or modifying HTML/snapshots.")
     parser.add_argument("--draft-only", action="store_true", help="Save drafts only on supported platforms.")
     parser.add_argument("--keep-receipts", action="store_true", help="Keep per-platform receipt JSON files after successful publish.")
-    parser.add_argument("--no-self-comment", action="store_true", help="Disable automatic self-comment on supported platforms (YouTube, Toutiao).")
-    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll for self-comment readiness on YouTube/Toutiao (default: 300).")
+    parser.add_argument("--enable-self-comment", action="store_true", help="Opt in to automatic self-comment on YouTube/Toutiao during publish (default: disabled; use post_self_comment.py after manual review confirmation).")
+    parser.add_argument("--no-self-comment", action="store_true", help="Deprecated no-op; self-comment is now disabled by default during publish.")
+    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll when --enable-self-comment is set (default: 300).")
     parser.add_argument("--timeout", type=int, default=600, help="Per-platform timeout seconds (default: 600).")
     args = parser.parse_args()
 
@@ -613,10 +614,10 @@ def main() -> int:
             elif name == "toutiao" and args.toutiao_title:
                 extra.extend(["--title", args.toutiao_title])
             if name in ("toutiao", "youtube"):
-                if args.no_self_comment:
-                    extra.append("--no-self-comment")
+                if args.enable_self_comment and not args.no_self_comment:
+                    extra.extend(["--enable-self-comment", "--comment-timeout", str(max(0, args.comment_timeout))])
                 else:
-                    extra.extend(["--comment-timeout", str(max(0, args.comment_timeout))])
+                    extra.append("--no-self-comment")
             return extra or None
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(selected))) as pool:

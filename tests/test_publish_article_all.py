@@ -11,7 +11,7 @@ from pathlib import Path
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
 
-from publish_article_all import _run_platform, convert_html_to_markdown  # noqa: E402
+from publish_article_all import _extract_last_json, _run_platform, convert_html_to_markdown  # noqa: E402
 
 SAMPLE_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -243,6 +243,40 @@ class TestAiDisclosureLine(unittest.TestCase):
             joined_segments = "".join(val for kind, val in douyin_parsed["segments"] if kind == "html")
             self.assertIn("<small>注：本文含 AI 生成内容，仅供参考。</small>", joined_segments)
             self.assertNotIn("注：本文含 AI 生成内容", douyin_parsed["summary"])
+
+
+class TestSelfCommentDefaultDisabled(unittest.TestCase):
+    def test_toutiao_and_youtube_dry_run_skip_self_comment_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            md_path = root / "article-1500.md"
+            md_path.write_text(
+                "# 测试文章\n\n正文段落。\n\n<!-- SELF_COMMENT: 测试自评内容。 -->\n\n#科技科普\n",
+                encoding="utf-8",
+            )
+            tt = subprocess.run(
+                [sys.executable, str(ENGINE / "publish_toutiao.py"), "--md", str(md_path), "--direct-playwright", "--dry-run"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+            tt_data = _extract_last_json(tt.stdout)
+            self.assertIsNotNone(tt_data)
+            self.assertEqual(tt_data["self_comment"]["source"], "disabled")
+            self.assertEqual(tt_data["self_comment"]["text"], "")
+
+            yt = subprocess.run(
+                [sys.executable, str(ENGINE / "publish_youtube_post.py"), "--md", str(md_path), "--dry-run"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
+            )
+            yt_data = _extract_last_json(yt.stdout)
+            self.assertIsNotNone(yt_data)
+            self.assertEqual(yt_data["self_comment"]["source"], "disabled")
+            self.assertEqual(yt_data["self_comment"]["text"], "")
 
 
 if __name__ == "__main__":
