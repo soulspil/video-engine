@@ -859,6 +859,49 @@ def _write_early_receipt(receipt_path: Path | None, result: dict) -> None:
         pass
 
 
+def _maybe_post_self_comment(
+    page: Page,
+    result: dict,
+    *,
+    publish: bool,
+    self_comment: str,
+    self_comment_source: str,
+    comment_timeout: int,
+    comment_poll_interval: int,
+    receipt_path: Path | None,
+    fallback_url: str = "",
+) -> None:
+    """After Toutiao publish succeeds, poll up to comment_timeout for approval and post a self-comment."""
+    if not publish or result.get("status") != "PUBLISHED" or not (self_comment or "").strip():
+        return
+    pgc_id = result.get("pgc_id")
+    if not pgc_id and fallback_url:
+        m = re.search(r"pgc_id=(\d+)", fallback_url)
+        if m:
+            pgc_id = m.group(1)
+            result["pgc_id"] = pgc_id
+    try:
+        import self_comment as _self_comment
+
+        comment_res = _self_comment.post_toutiao_self_comment(
+            page,
+            str(pgc_id or ""),
+            self_comment,
+            source=self_comment_source or "auto_generated",
+            max_wait_seconds=max(0, comment_timeout),
+            poll_interval=max(1, comment_poll_interval),
+        )
+    except Exception as exc:
+        comment_res = {
+            "status": "FAILED",
+            "pgc_id": str(pgc_id or ""),
+            "comment": self_comment,
+            "message": str(exc),
+        }
+    result["self_comment"] = comment_res
+    _write_early_receipt(receipt_path, result)
+
+
 def finalize_draft(
     draft_url: str,
     cover_paths: list[Path],
@@ -868,6 +911,10 @@ def finalize_draft(
     headless: bool = False,
     screenshot_path: Path | None = None,
     receipt_path: Path | None = None,
+    self_comment: str = "",
+    self_comment_source: str = "",
+    comment_timeout: int = 300,
+    comment_poll_interval: int = 15,
 ) -> dict:
     """Open draft URL, set triple covers, keep '头条首发' unchecked, check '引用AI', wait 10s, and publish."""
     if not profile_dir.exists():
@@ -899,6 +946,17 @@ def finalize_draft(
                 api_records=api_records,
             )
             _write_early_receipt(receipt_path, result)
+            _maybe_post_self_comment(
+                page,
+                result,
+                publish=publish,
+                self_comment=self_comment,
+                self_comment_source=self_comment_source,
+                comment_timeout=comment_timeout,
+                comment_poll_interval=comment_poll_interval,
+                receipt_path=receipt_path,
+                fallback_url=draft_url,
+            )
             return result
         finally:
             ctx.close()
@@ -914,6 +972,10 @@ def publish_from_markdown(
     headless: bool = False,
     screenshot_path: Path | None = None,
     receipt_path: Path | None = None,
+    self_comment: str = "",
+    self_comment_source: str = "",
+    comment_timeout: int = 300,
+    comment_poll_interval: int = 15,
 ) -> dict:
     """Create a fresh Toutiao article directly in Playwright from Markdown, upload images, and publish."""
     if not profile_dir.exists():
@@ -983,6 +1045,16 @@ def publish_from_markdown(
             result["uploaded_body_images"] = uploaded_images
             result["mode"] = "playwright_direct"
             _write_early_receipt(receipt_path, result)
+            _maybe_post_self_comment(
+                page,
+                result,
+                publish=publish,
+                self_comment=self_comment,
+                self_comment_source=self_comment_source,
+                comment_timeout=comment_timeout,
+                comment_poll_interval=comment_poll_interval,
+                receipt_path=receipt_path,
+            )
             return result
         finally:
             ctx.close()
@@ -998,6 +1070,8 @@ def main() -> int:
     parser.add_argument("--profile-dir", type=Path, default=DEFAULT_PROFILE_DIR)
     parser.add_argument("--settle-seconds", type=int, default=10, help="Seconds to wait after setting covers before publish (default: 10).")
     parser.add_argument("--draft-only", action="store_true", help="Set covers and declaration, wait 10s, but do not click Publish.")
+    parser.add_argument("--self-comment", default="", help="Optional self-comment text to post after approval.")
+    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll Toutiao review status before commenting (default: 300).")
     parser.add_argument("--headless", action="store_true", help="Run Chrome headlessly.")
     parser.add_argument("--screenshot", type=Path, default=None, help="Optional full-page screenshot path before publish.")
     args = parser.parse_args()
@@ -1028,6 +1102,9 @@ def main() -> int:
             publish=not args.draft_only,
             headless=args.headless,
             screenshot_path=args.screenshot,
+            self_comment=args.self_comment,
+            self_comment_source="override" if args.self_comment else "",
+            comment_timeout=args.comment_timeout,
         )
     elif args.draft_url:
         result = finalize_draft(
@@ -1038,6 +1115,9 @@ def main() -> int:
             publish=not args.draft_only,
             headless=args.headless,
             screenshot_path=args.screenshot,
+            self_comment=args.self_comment,
+            self_comment_source="override" if args.self_comment else "",
+            comment_timeout=args.comment_timeout,
         )
     else:
         print("ERROR: Must pass --draft-url, --md, or --login.", file=sys.stderr)

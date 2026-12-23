@@ -75,7 +75,19 @@ def _extract_last_json(text: str) -> dict[str, Any] | None:
                     return val
             except Exception:
                 continue
-    return None
+    # Fallback: parse trailing pretty-printed JSON object (e.g. from publish_youtube_post.py)
+    decoder = json.JSONDecoder()
+    last_obj: dict[str, Any] | None = None
+    idx = text.find("{")
+    while idx != -1:
+        try:
+            obj, end = decoder.raw_decode(text, idx)
+            if isinstance(obj, dict):
+                last_obj = obj
+            idx = text.find("{", end)
+        except Exception:
+            idx = text.find("{", idx + 1)
+    return last_obj
 
 
 def _collapse_ws(text: str) -> str:
@@ -425,7 +437,7 @@ def _run_platform(
                     "recovered_from_timeout": True,
                     "snapshot": str(snap_path),
                 }
-                for key in ("post_url", "url", "pgc_id", "urls", "finalize", "title"):
+                for key in ("post_url", "url", "pgc_id", "urls", "finalize", "self_comment", "title"):
                     if key in snap_data:
                         out[key] = snap_data[key]
                 return out
@@ -464,6 +476,7 @@ def _run_platform(
             "pgc_id",
             "urls",
             "finalize",
+            "self_comment",
             "inserted_body_images",
             "uploaded_covers",
             "cover_mode",
@@ -502,7 +515,9 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Dry-run without publishing or modifying HTML/snapshots.")
     parser.add_argument("--draft-only", action="store_true", help="Save drafts only on supported platforms.")
     parser.add_argument("--keep-receipts", action="store_true", help="Keep per-platform receipt JSON files after successful publish.")
-    parser.add_argument("--timeout", type=int, default=300, help="Per-platform timeout seconds (default: 300).")
+    parser.add_argument("--no-self-comment", action="store_true", help="Disable automatic self-comment on supported platforms (YouTube, Toutiao).")
+    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll for self-comment readiness on YouTube/Toutiao (default: 300).")
+    parser.add_argument("--timeout", type=int, default=600, help="Per-platform timeout seconds (default: 600).")
     args = parser.parse_args()
 
     if args.md is None and args.html is None:
@@ -591,6 +606,19 @@ def main() -> int:
         selected = [spec for spec in PLATFORM_SPECS if spec[0] in wanted]
 
         results: dict[str, Any] = {}
+        def _extra_args_for(name: str) -> list[str] | None:
+            extra: list[str] = []
+            if name == "douyin" and args.douyin_title:
+                extra.extend(["--title", args.douyin_title])
+            elif name == "toutiao" and args.toutiao_title:
+                extra.extend(["--title", args.toutiao_title])
+            if name in ("toutiao", "youtube"):
+                if args.no_self_comment:
+                    extra.append("--no-self-comment")
+                else:
+                    extra.extend(["--comment-timeout", str(max(0, args.comment_timeout))])
+            return extra or None
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(selected))) as pool:
             futures = {
                 pool.submit(
@@ -603,11 +631,7 @@ def main() -> int:
                     args.dry_run,
                     args.draft_only,
                     args.timeout,
-                    (
-                        ["--title", args.douyin_title]
-                        if name == "douyin" and args.douyin_title
-                        else (["--title", args.toutiao_title] if name == "toutiao" and args.toutiao_title else None)
-                    ),
+                    _extra_args_for(name),
                     args.keep_receipts,
                 ): name
                 for name, script, snap_tpl in selected

@@ -645,7 +645,31 @@ def run_browser_publish(payload: dict[str, Any]) -> int:
             result["post_id"] = new_post_id
             result["post_url"] = f"https://www.youtube.com/post/{new_post_id}" if new_post_id else posts_url
             result["published_at"] = datetime.now(timezone.utc).isoformat()
+            # Persist early receipt before polling/posting self-comment
             snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            self_comment_text = str(payload.get("self_comment") or "").strip()
+            if self_comment_text and new_post_id:
+                try:
+                    import self_comment as _self_comment
+
+                    comment_res = _self_comment.post_youtube_self_comment(
+                        page,
+                        result["post_url"],
+                        self_comment_text,
+                        source=str(payload.get("self_comment_source") or "auto_generated"),
+                        max_wait_seconds=int(payload.get("comment_timeout", 300)),
+                    )
+                except Exception as comment_exc:
+                    comment_res = {
+                        "status": "FAILED",
+                        "post_url": result["post_url"],
+                        "comment": self_comment_text,
+                        "message": str(comment_exc),
+                    }
+                result["self_comment"] = comment_res
+                snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
             print(f"Saved YouTube post record: {snap_path}")
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
@@ -690,6 +714,9 @@ def main() -> int:
     parser.add_argument("--max-images", type=int, default=5, help="Max local images to attach (default: 5).")
     parser.add_argument("--settle-seconds", type=float, default=3.0, help="Seconds to wait before clicking Post (default: 3.0).")
     parser.add_argument("--draft-only", action="store_true", help="Fill text and upload images, then stop without clicking Post.")
+    parser.add_argument("--self-comment", default="", help="Optional explicit self-comment text (overrides <!-- SELF_COMMENT --> and auto generation).")
+    parser.add_argument("--no-self-comment", action="store_true", help="Disable automatic self-comment after publishing.")
+    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll for comment box readiness (default: 300).")
     parser.add_argument("--keep-receipt", action="store_true", help="Keep youtube-post-*.json receipt file after successful publish.")
     parser.add_argument("--dry-run", action="store_true", help="Parse Markdown and check images without opening browser.")
     mode_group = parser.add_mutually_exclusive_group()
@@ -768,6 +795,17 @@ def main() -> int:
 
         snap_path = md_path.parent / f"youtube-post-{md_path.stem}.json"
 
+        comment_text = ""
+        comment_source = "disabled"
+        if not args.no_self_comment and not args.draft_only:
+            import self_comment as _self_comment
+
+            comment_text, comment_source = _self_comment.extract_or_generate_self_comment(
+                md_path,
+                override=args.self_comment,
+                platform="youtube",
+            )
+
         if args.dry_run:
             preview = {
                 "dry_run": True,
@@ -778,6 +816,7 @@ def main() -> int:
                 "char_count": parsed["char_count"],
                 "text": parsed["text"],
                 "images": image_details,
+                "self_comment": {"text": comment_text, "source": comment_source, "timeout": args.comment_timeout},
                 "snapshot_path": str(snap_path),
             }
             print(json.dumps(preview, ensure_ascii=False, indent=2))
@@ -792,6 +831,9 @@ def main() -> int:
             "headless": args.headless,
             "draft_only": args.draft_only,
             "settle_seconds": args.settle_seconds,
+            "self_comment": comment_text,
+            "self_comment_source": comment_source,
+            "comment_timeout": max(0, args.comment_timeout),
             "title": parsed["title"],
             "text": parsed["text"],
             "char_count": parsed["char_count"],

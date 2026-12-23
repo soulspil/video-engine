@@ -265,6 +265,9 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=30000, help="Extension bridge timeout in ms (default: 30000).")
     parser.add_argument("--settle-seconds", type=int, default=10, help="Seconds to stay on draft page after setting covers before publish (default: 10).")
     parser.add_argument("--draft-only", action="store_true", help="Fill triple covers and declaration, wait settle-seconds, then stop without clicking Publish.")
+    parser.add_argument("--self-comment", default="", help="Optional explicit self-comment text (overrides <!-- SELF_COMMENT --> and auto generation).")
+    parser.add_argument("--no-self-comment", action="store_true", help="Disable automatic self-comment after approval.")
+    parser.add_argument("--comment-timeout", type=int, default=300, help="Max seconds to poll Toutiao review status before commenting (default: 300).")
     parser.add_argument("--skip-finalize", action="store_true", help="Only run Wechatsync draft sync; skip Playwright cover/publish step.")
     parser.add_argument("--headless", action="store_true", help="Run Playwright Chrome headlessly during finalize/direct step.")
     parser.add_argument("--keep-receipt", action="store_true", help="Keep toutiao-synced-*.json receipt file after successful publish.")
@@ -297,6 +300,17 @@ def main() -> int:
     if not cover and meta["local_images"]:
         cover = str(meta["local_images"][0])
 
+    comment_text = ""
+    comment_source = "disabled"
+    if not args.no_self_comment and not args.draft_only and not args.skip_finalize:
+        import self_comment as _self_comment
+
+        comment_text, comment_source = _self_comment.extract_or_generate_self_comment(
+            md_path,
+            override=args.self_comment,
+            platform="toutiao",
+        )
+
     platforms = [p.strip().lower() for p in args.platforms.split(",") if p.strip()]
 
     use_direct_playwright = args.direct_playwright or (
@@ -325,6 +339,7 @@ def main() -> int:
                 "title": title,
                 "images": len(meta["local_images"]),
                 "has_captions": meta.get("has_captions", False),
+                "self_comment": {"text": comment_text, "source": comment_source, "timeout": args.comment_timeout},
             }, ensure_ascii=False))
             return 0
     else:
@@ -403,6 +418,9 @@ def main() -> int:
             publish=not args.draft_only,
             headless=args.headless,
             receipt_path=snap_path,
+            self_comment=comment_text,
+            self_comment_source=comment_source,
+            comment_timeout=max(0, args.comment_timeout),
         )
         print("\nPlaywright 补封面与发布结果：")
         print(json.dumps(finalize_result, ensure_ascii=False, indent=2))
@@ -431,6 +449,9 @@ def main() -> int:
             publish=not args.draft_only,
             headless=args.headless,
             receipt_path=snap_path,
+            self_comment=comment_text,
+            self_comment_source=comment_source,
+            comment_timeout=max(0, args.comment_timeout),
         )
         print("\nPlaywright 直连发布结果：")
         print(json.dumps(finalize_result, ensure_ascii=False, indent=2))
@@ -460,6 +481,7 @@ def main() -> int:
         "results": outcome["results"],
         "urls": outcome["urls"],
         "finalize": finalize_result,
+        "self_comment": finalize_result.get("self_comment") if isinstance(finalize_result, dict) else None,
     }
     if finalize_result and finalize_result.get("status") == "LOGIN_REQUIRED":
         rc = 2
