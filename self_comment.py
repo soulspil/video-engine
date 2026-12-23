@@ -397,6 +397,7 @@ def post_toutiao_self_comment(
     source: str = "auto_generated",
     max_wait_seconds: int = DEFAULT_COMMENT_TIMEOUT_SECONDS,
     poll_interval: int = DEFAULT_TT_POLL_INTERVAL,
+    skip_review_check: bool = False,
 ) -> dict[str, Any]:
     """Poll Toutiao creator list up to max_wait_seconds until 已发布, then post one self-comment."""
     clean_text = sanitize_comment(comment_text)
@@ -420,9 +421,11 @@ def post_toutiao_self_comment(
     last_status = ""
     last_reason = ""
 
-    # Phase A: Wait until article shows 已发布 (max_wait_seconds)
-    approved = False
-    while True:
+    # Phase A: Wait until article shows 已发布 (max_wait_seconds), unless caller already confirmed approval
+    approved = bool(skip_review_check)
+    if skip_review_check:
+        last_status = "跳过审核轮询"
+    while not approved:
         attempts += 1
         try:
             page.goto(TOUTIAO_MANAGE_URL, wait_until="domcontentloaded", timeout=45000)
