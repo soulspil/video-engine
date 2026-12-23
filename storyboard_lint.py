@@ -42,6 +42,7 @@ DEFAULT_TEMPLATES = {
     "TerminalLog",
     "DiagramFlow",
     "DataTrendChart",
+    "SettingsSpecCard",
 }
 HIGH_DENSITY_NON_LIST_TEMPLATES = {
     "HeroMetric",
@@ -49,6 +50,7 @@ HIGH_DENSITY_NON_LIST_TEMPLATES = {
     "TerminalLog",
     "DiagramFlow",
     "DataTrendChart",
+    "SettingsSpecCard",
     "VisualMetaphor",
     "ChatDemo",
     "DocZoomFocus",
@@ -81,6 +83,7 @@ MIDDLE_IMAGE_BANK_TEMPLATES = {
     "HeroMetric",
     "DiagramFlow",
     "DataTrendChart",
+    "SettingsSpecCard",
     "TerminalLog",
     "ChatDemo",
     "ActionCard",
@@ -134,6 +137,10 @@ PLATFORM_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 MIN_FINAL_PAUSE_AFTER_MS = 350
+# Detect visual directions that risk triggering AI-generated garbled UI/menu text
+AI_UI_TEXT_RISK_RE = re.compile(
+    r"(?:高清屏幕文字|密集(?:参数|文字|菜单)|手机设置页(?:截图|文字|界面)|系统设置(?:菜单|界面)|参数(?:表|页)(?:截图|文字)|菜单列表文字)"
+)
 
 
 def _collect_visual_strings(obj: Any, skip_keys: set[str] | None = None) -> list[tuple[str, str]]:
@@ -477,6 +484,21 @@ class Linter:
             if not isinstance(vdir, str) or len(vdir.strip()) < 12:
                 self.error(f"{prefix}.visualDirection", "visualDirection 过于简略，必须写清具体镜头或动画动作")
             else:
+                raw_asset_for_dir = scene.get("asset")
+                asset_type_for_dir = (
+                    raw_asset_for_dir.get("type")
+                    if isinstance(raw_asset_for_dir, dict)
+                    else None
+                )
+                if (
+                    asset_type_for_dir in {"image_bank", "broll_video"}
+                    and tpl not in {"SettingsSpecCard", "DocZoomFocus", "CompareSplit", "ActionCard"}
+                    and AI_UI_TEXT_RISK_RE.search(vdir)
+                ):
+                    self.warn(
+                        f"{prefix}.visualDirection",
+                        "AI 素材防乱码提示：当前分镜挂载了 AI 图片/视频且描述涉及设置页/参数表/密集屏幕文字，请改用 SettingsSpecCard 等 Remotion 数据驱动组件渲染 UI 文字，AI 底图仅聚焦手持动作/暗光光效/硬件微距/虚化屏幕",
+                    )
                 narr_zh_len = len(re.findall(r"[\u4e00-\u9fff]", display_narration))
                 has_beat_markers = bool(
                     re.search(r"Beat|节拍|->|➔|脉冲|流式|推镜|滚动|高亮|打字|推进|缩放|Lottie", vdir, re.IGNORECASE)
@@ -804,6 +826,31 @@ class Linter:
                             f"{prefix}.templateProps.highlightRow",
                             f"多行列表直接聚焦第 {hl_row + 1} 项且未配 highlightSequence，易造成口播讲第 1 项时高亮抢跑，请补全 highlightSequence 按口播顺序依次切换高亮",
                         )
+                if tpl == "SettingsSpecCard":
+                    sc_rows = tprops_raw.get("rows")
+                    if not isinstance(sc_rows, list) or len(sc_rows) == 0:
+                        self.error(
+                            f"{prefix}.templateProps.rows",
+                            "SettingsSpecCard 必须提供非空 rows 数组（1~6 条设置/开关/参数项，由 Remotion 数据驱动渲染，避免 AI 生图出乱码）",
+                        )
+                    elif len(sc_rows) > 6:
+                        self.warn(
+                            f"{prefix}.templateProps.rows",
+                            f"SettingsSpecCard 建议不超过 6 行（当前 {len(sc_rows)} 行），过多易压缩字号影响竖屏可读性",
+                        )
+                    hl_row = tprops_raw.get("highlightRow")
+                    hl_seq = tprops_raw.get("highlightSequence")
+                    if (
+                        isinstance(sc_rows, list)
+                        and len(sc_rows) >= 2
+                        and isinstance(hl_row, int)
+                        and hl_row > 0
+                        and not hl_seq
+                    ):
+                        self.error(
+                            f"{prefix}.templateProps.highlightRow",
+                            f"SettingsSpecCard 直接聚焦第 {hl_row + 1} 项且未配 highlightSequence，易抢跑，请补全 highlightSequence 按口播先后依次切换高亮",
+                        )
                 dyn_range = tprops_raw.get("dynamicRange")
                 if dyn_range is not None:
                     for static_field in ("metricLabel", "badgeText", "warningLabel", "caption", "footerText"):
@@ -1095,7 +1142,7 @@ class Linter:
         if high_density_count < 2:
             self.error(
                 "$.scenes",
-                f"全片至少包含 2 个非列表类高密度组件（HeroMetric/EvidenceCard/TerminalLog/DiagramFlow/DataTrendChart/VisualMetaphor/ChatDemo/DocZoomFocus），当前仅 {high_density_count} 个",
+                f"全片至少包含 2 个非列表类高密度组件（HeroMetric/EvidenceCard/TerminalLog/DiagramFlow/DataTrendChart/SettingsSpecCard/VisualMetaphor/ChatDemo/DocZoomFocus），当前仅 {high_density_count} 个",
             )
 
         if len(scenes) >= 3:

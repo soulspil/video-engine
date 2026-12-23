@@ -66,6 +66,10 @@ import {
   type DataTrendChartProps,
 } from "./components/DataTrendChart";
 import {
+  SettingsSpecCard,
+  type SettingsSpecCardProps,
+} from "./components/SettingsSpecCard";
+import {
   DynamicIntroLayer,
   ImageBankBackdrop,
   resolveStaticBankSrc,
@@ -82,7 +86,8 @@ export type StoryboardComponentName =
   | "EvidenceCard"
   | "TerminalLog"
   | "DiagramFlow"
-  | "DataTrendChart";
+  | "DataTrendChart"
+  | "SettingsSpecCard";
 
 export type StoryboardSubtitleItem = {
   zh: string;
@@ -863,6 +868,21 @@ const renderSceneTemplate = (
         durationInFrames: sceneFrames,
       };
       return <DataTrendChart {...p} />;
+    }
+    case "SettingsSpecCard": {
+      const rawRows: SettingsSpecCardProps["rows"] = Array.isArray(propsObj.rows)
+        ? (propsObj.rows as SettingsSpecCardProps["rows"])
+        : [
+            { label: "功能开关", kind: "toggle", enabled: true },
+            { label: "参数规格", kind: "param", value: "以官方参数为准" },
+          ];
+      const p: SettingsSpecCardProps = {
+        title: String(propsObj.title ?? "设置与参数对照"),
+        rows: rawRows,
+        ...(propsObj as Partial<SettingsSpecCardProps>),
+        durationInFrames: sceneFrames,
+      };
+      return <SettingsSpecCard {...p} />;
     }
     default:
       return null;

@@ -43,7 +43,8 @@ class TestP0P1P2Upgrades(unittest.TestCase):
         reg = json.loads(reg_path.read_text(encoding="utf-8"))
         names = {c["name"] for c in reg["components"]}
         self.assertIn("DataTrendChart", names)
-        self.assertEqual(len(names), 11)
+        self.assertIn("SettingsSpecCard", names)
+        self.assertEqual(len(names), 12)
         self.assertIn("DataTrendChart", storyboard_lint.DEFAULT_TEMPLATES)
         self.assertIn("DataTrendChart", storyboard_lint.HIGH_DENSITY_NON_LIST_TEMPLATES)
 

@@ -64,6 +64,16 @@ export type {
   DataTrendVariant,
 } from "./components/DataTrendChart";
 
+export { SettingsSpecCard } from "./components/SettingsSpecCard";
+export type {
+  SettingsHighlightStep,
+  SettingsIconName,
+  SettingsRowKind,
+  SettingsRowStatus,
+  SettingsSpecCardProps,
+  SettingsSpecRow,
+} from "./components/SettingsSpecCard";
+
 export { BorderBeam } from "../components/BorderBeam";
 export { AnimatedBeam } from "../components/AnimatedBeam";
 export { SpotlightCard } from "../components/SpotlightCard";

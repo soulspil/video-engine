@@ -41,19 +41,20 @@ GENERIC_TAGS = {
 
 DARK_IMAGE_STYLE_SUFFIX = (
     "Photorealistic dark editorial studio photography (#12151C obsidian backdrop), concrete real-world "
-    "hardware/life objects or sleek matte-black carbon-fiber industrial humanoid robot (modern realistic "
-    "engineering design, not cartoonish, no abstract glowing cubes), subtle cool cyan (#38BDF8) and warm "
+    "hardware/life objects, hand-held action, mood lighting, or sleek matte-black carbon-fiber industrial humanoid robot "
+    "(modern realistic engineering design, not cartoonish, no abstract glowing cubes; avoid front-facing crisp phone screens "
+    "or dense settings/parameter UI — use shallow depth-of-field blurred screens only), subtle cool cyan (#38BDF8) and warm "
     "amber (#F59E0B) rim lighting, 50mm lens shallow depth of field, vertical 9:16 composition, clean dark "
     "negative space in top 22% and bottom 20% for titles and subtitles, strictly zero text, zero letters, "
-    "zero numbers, zero logos, zero watermarks."
+    "zero numbers, zero garbled glyphs, zero pseudo-text, zero UI menus, zero logos, zero watermarks."
 )
 
 DARK_BROLL_STYLE_SUFFIX = (
     "Photorealistic dark-editorial cinematic macro footage (#12151C obsidian atmosphere) focusing on "
-    "real-world physical tech hardware, human/robotic interaction, or tangible studio props (avoid abstract "
-    "floating glass cubes), subtle cool cyan (#38BDF8) and warm amber (#F59E0B) practical rim lighting, "
-    "smooth continuous camera dolly-in or orbital pan, vertical 9:16 framing, high contrast, strictly zero "
-    "text, zero letters, zero logos, zero watermarks."
+    "real-world physical tech hardware, hand-held gestures, unlock light glows, human/robotic interaction, or tangible studio props "
+    "(avoid abstract floating glass cubes, front-facing crisp phone screens, or dense settings/parameter UI — shallow depth-of-field blurred screens only), "
+    "subtle cool cyan (#38BDF8) and warm amber (#F59E0B) practical rim lighting, smooth continuous camera dolly-in or orbital pan, "
+    "vertical 9:16 framing, high contrast, strictly zero text, zero letters, zero garbled glyphs, zero pseudo-text, zero UI menus, zero logos, zero watermarks."
 )
 
 # Diagnostic corrective prompt patches applied automatically on retry after audit rejection

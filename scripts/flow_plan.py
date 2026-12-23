@@ -42,9 +42,9 @@ def resolve_python() -> str:
 def clean_flow_prompt(raw: str, is_video: bool) -> str:
     text = re.sub(r"\b4k\b,?\s*", "", raw, flags=re.IGNORECASE).strip()
     suffix = (
-        "9:16 vertical, crisp cinematic detail, dark background, no text, no letters, no watermark."
+        "9:16 vertical, crisp cinematic detail, dark background, focus on hands/hardware macro/mood lighting or shallow depth-of-field blurred screen only, no readable UI menus, no dense parameter tables, strictly zero text, zero letters, zero garbled glyphs, no watermark."
         if is_video
-        else "9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, no text, no letters, no watermark."
+        else "9:16 vertical, ultra-crisp dark obsidian studio aesthetic, dark background, focus on hands/hardware macro/mood lighting or shallow depth-of-field blurred screen only, no readable UI menus, no dense parameter tables, strictly zero text, zero letters, zero garbled glyphs, no watermark."
     )
     if "no watermark" not in text.lower():
         text = text.rstrip(".") + ", " + suffix

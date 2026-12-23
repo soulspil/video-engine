@@ -155,6 +155,25 @@ BIO_MISCONCEPTION_RE = re.compile(
     r"瞳孔[^。！？\n]{0,18}(?:跟着[猛快]?缩|高频收缩|每秒.*缩|随.*闪.*缩)"
 )
 
+# Empirical / non-deterministic assertion guard (warn on absolute wording without boundary/official fallback)
+ABSOLUTE_EMPIRICAL_ASSERTION_RE = re.compile(
+    r"(?:百分百|100%)\s*(?:是|就是|能判断|能确定|确定|管用|没跑)|(?:一定|肯定|必然|绝对)是(?!不是)"
+    r"|一眼就能(?:断定|确定|看出是不是)|不用查就知道|只要[^，。！？\n]{1,10}就一定"
+)
+EMPIRICAL_BOUNDARY_CUE_RE = re.compile(
+    r"多半|大多|通常|往往|可能|也可能|特定条件|例外|不一定|未必|主要看"
+)
+OFFICIAL_FALLBACK_CUE_RE = re.compile(
+    r"官方参数|官网|参数表|规格表|问客服|查客服|客服|说明书|设置里|关于本机|以官方为准"
+)
+# Tech/spec comparison videos should include a quick "how to check which one you have" pointer
+COMPARISON_TOPIC_CUE_RE = re.compile(
+    r"(?:对比|区别|差别|不同版本|哪种方案|哪一种|怎么选|选哪个|买哪个|规格表|版本差异)"
+)
+QUICK_SELF_CHECK_CUE_RE = re.compile(
+    r"(?:快速确认|怎么看自己|怎么判断自己|查一下|搜(?:一下|具体)?机型|机型参数|设置里看|系统设置|关于本机|看标识|看铭牌|看标签|看参数|看规格表|对号入座|属于哪一种)"
+)
+
 # Binary-choice ending ("A 还是 B")
 ENDING_BINARY_CHOICE_RE = re.compile(
     r"(是.{1,15}还是.{1,15}|你会.{1,15}还是.{1,15})"
@@ -856,6 +875,32 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
     for m_bio in BIO_MISCONCEPTION_RE.finditer(joined_flat):
         errors.append(
             f"科普事实红线：命中「{m_bio.group(0)}」（人眼瞳孔括约肌反应极慢，无法跟随每秒数百次频闪同步收缩，请改用「视网膜/眼部神经高频受刺激」等准确表述）。"
+        )
+
+    # Empirical / non-deterministic assertion guard: avoid presenting heuristics as 100% certain conclusions
+    for m_abs in ABSOLUTE_EMPIRICAL_ASSERTION_RE.finditer(joined_flat):
+        warnings.append(
+            f"经验判断禁绝对化提示：命中「{m_abs.group(0)}」——凡属经验倾向/体感自检或非 100% 唯一归因，请改用「经验倾向 + 例外边界 + 最稳妥兜底核验」句式（如“多半是 A，但 B 在特定条件下也可能出现，最稳妥还是查官方参数或问客服”）。"
+        )
+    if (
+        re.search(r"自检|怎么判断|怎么分辨|测一下|肉眼|体感|看一眼|多半", joined_flat)
+        and not EMPIRICAL_BOUNDARY_CUE_RE.search(joined_flat)
+    ):
+        warnings.append(
+            "经验自检边界提示：稿件涉及经验/体感判断，但未见例外边界词（如“多半/通常/特定条件下也可能/不一定”），请补齐适用边界避免绝对化。"
+        )
+    if (
+        re.search(r"自检|怎么判断|怎么分辨|多半|大概率|看一眼|体感", joined_flat)
+        and not OFFICIAL_FALLBACK_CUE_RE.search(joined_flat)
+    ):
+        warnings.append(
+            "官方兜底核验提示：涉及经验倾向或非唯一归因判断，建议补一句兜底核验路径（如“最稳妥还是查官方参数/规格表或问客服”）。"
+        )
+
+    # Comparison videos: recommend a concise "快速对号入座" self-check guide
+    if COMPARISON_TOPIC_CUE_RE.search(joined_flat) and not QUICK_SELF_CHECK_CUE_RE.search(joined_flat):
+        warnings.append(
+            "对比类快速自查提示：本稿含方案/规格/版本对比表述，但未检测到「快速对号入座」自查指引（如查系统设置入口、搜具体机型参数、看标识/规格表），建议切入避坑动作前补一句。"
         )
 
     if SYSTEM_SETTING_TERMS_RE.search(joined_flat) and not PLATFORM_TAG_RE.search(joined_flat):

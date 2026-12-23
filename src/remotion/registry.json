@@ -191,6 +191,22 @@
         "accentColor",
         "durationInFrames"
       ]
+    },
+    {
+      "name": "SettingsSpecCard",
+      "description": "数据驱动暗色极简 UI / 手机设置页 / 参数卡片 / 开关与规格对比列表组件（替代 AI 生图渲染中文界面，杜绝文字乱码），支持 toggle 开关、param 参数、status 状态徽章、highlightSequence 逐行高亮与底部快速自查路径",
+      "requiredProps": ["title", "rows"],
+      "optionalProps": [
+        "subtitle",
+        "platformTag",
+        "badge",
+        "headerIcon",
+        "highlightSequence",
+        "highlightRow",
+        "footerNote",
+        "accentColor",
+        "durationInFrames"
+      ]
     }
   ]
 }
