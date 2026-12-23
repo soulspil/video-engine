@@ -676,3 +676,451 @@ def post_toutiao_self_comment(
         "waited_seconds": round(time.monotonic() - started, 1),
         "message": last_reason or "打开文章页提交评论失败",
     }
+
+
+BAIJIAHAO_CONTENT_URL = "https://baijiahao.baidu.com/builder/rc/content?type=news"
+DOUYIN_COMMENT_MANAGE_URL = "https://creator.douyin.com/creator-micro/interactive/comment"
+
+
+def _normalize_match_text(text: str) -> str:
+    return re.sub(r"[\s\"'“”‘’。，、？！?!：:；;（）()\[\]【】]+", "", (text or "")).lower()
+
+
+def _title_matches(candidate: str, expected: str) -> bool:
+    cand = _normalize_match_text(candidate)
+    exp = _normalize_match_text(expected)
+    if not exp:
+        return True
+    if not cand:
+        return False
+    if exp in cand or cand in exp:
+        return True
+    # Allow matching long H1 against shortened Douyin title (e.g. tail/core 10+ chars)
+    if len(exp) >= 10:
+        for span in (exp[:12], exp[-12:], exp[len(exp) // 4 : len(exp) // 4 + 10]):
+            if len(span) >= 8 and span in cand:
+                return True
+    return False
+
+
+def find_baijiahao_article_url_by_title(
+    page: Any,
+    title: str,
+    *,
+    max_wait_seconds: int = 30,
+    poll_interval: int = 5,
+) -> dict[str, Any]:
+    """Locate a published Baijiahao article URL from content management by title."""
+    started = time.monotonic()
+    deadline = started + max(0, max_wait_seconds)
+    last_reason = ""
+    while True:
+        try:
+            page.goto(BAIJIAHAO_CONTENT_URL, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(4000)
+            if "passport.baidu.com" in page.url or "login" in page.url.lower():
+                return {"status": "LOGIN_REQUIRED", "message": "百家号登录态失效，请重新登录。"}
+
+            links = page.evaluate(
+                """() => {
+                    return Array.from(document.querySelectorAll('a[href*="baijiahao.baidu.com/s?id="]'))
+                        .map(a => ({
+                            text: (a.innerText || '').trim(),
+                            href: a.href || '',
+                        }))
+                        .filter(it => it.href);
+                }"""
+            )
+            norm_title = _normalize_match_text(title)
+            for item in links:
+                item_text = (item.get("text") or "").strip()
+                if item_text and _title_matches(item_text, norm_title):
+                    href = str(item["href"]).replace("http://", "https://", 1)
+                    return {"status": "FOUND", "article_url": href, "matched_title": item_text}
+            if not norm_title and links:
+                href = str(links[0]["href"]).replace("http://", "https://", 1)
+                return {"status": "FOUND", "article_url": href, "matched_title": links[0].get("text", "")}
+            last_reason = f"未在百家号列表找到匹配标题：{title}"
+        except Exception as exc:
+            last_reason = str(exc)
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        page.wait_for_timeout(int(min(max(1, poll_interval), remaining) * 1000))
+    return {"status": "NOT_FOUND", "message": last_reason or "未找到百家号文章"}
+
+
+def post_baijiahao_self_comment(
+    page: Any,
+    article_url: str,
+    comment_text: str,
+    *,
+    title: str = "",
+    source: str = "override",
+    max_wait_seconds: int = 30,
+    poll_interval: int = 5,
+) -> dict[str, Any]:
+    """Post one self-comment on a published Baijiahao article page."""
+    clean_text = sanitize_comment(comment_text)
+    if not clean_text:
+        return {"status": "SKIPPED_EMPTY", "article_url": article_url, "comment": "", "source": source}
+
+    started = time.monotonic()
+    target_url = (article_url or "").strip().replace("http://", "https://", 1)
+    if not target_url:
+        found = find_baijiahao_article_url_by_title(
+            page,
+            title,
+            max_wait_seconds=max_wait_seconds,
+            poll_interval=poll_interval,
+        )
+        if found.get("status") != "FOUND":
+            return {
+                "status": found.get("status", "FAILED"),
+                "article_url": "",
+                "comment": clean_text,
+                "source": source,
+                "waited_seconds": round(time.monotonic() - started, 1),
+                "message": found.get("message", "未找到百家号文章链接"),
+            }
+        target_url = str(found["article_url"])
+
+    snippet = _snippet_for_match(clean_text)
+    try:
+        page.goto(target_url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(4000)
+        if _has_captcha_on_page(page):
+            return {
+                "status": "CAPTCHA_REQUIRED",
+                "article_url": target_url,
+                "comment": clean_text,
+                "source": source,
+                "waited_seconds": round(time.monotonic() - started, 1),
+                "message": "百家号文章页出现安全验证，已跳过自动评论",
+            }
+        for _ in range(3):
+            try:
+                page.mouse.wheel(0, 4500)
+            except Exception:
+                pass
+            page.wait_for_timeout(1200)
+
+        dom = page.evaluate(
+            """(snippet) => {
+                const ta = document.querySelector('textarea.text-area[placeholder*="神评"], textarea.text-area');
+                const bodyCompact = (document.body?.innerText || '').replace(/\\s+/g, '');
+                const already = snippet ? bodyCompact.includes(snippet) : false;
+                return { hasInput: !!ta, already };
+            }""",
+            snippet,
+        )
+        if dom.get("already"):
+            return {
+                "status": "ALREADY_COMMENTED",
+                "article_url": target_url,
+                "comment": clean_text,
+                "source": source,
+                "waited_seconds": round(time.monotonic() - started, 1),
+            }
+        if not dom.get("hasInput"):
+            return {
+                "status": "FAILED",
+                "article_url": target_url,
+                "comment": clean_text,
+                "source": source,
+                "waited_seconds": round(time.monotonic() - started, 1),
+                "message": "百家号文章页未找到评论输入框 textarea.text-area",
+            }
+
+        ta = page.locator('textarea.text-area[placeholder*="神评"], textarea.text-area').first
+        ta.scroll_into_view_if_needed(timeout=5000)
+        ta.click(timeout=5000)
+        page.wait_for_timeout(400)
+        try:
+            page.keyboard.insert_text(clean_text)
+        except Exception:
+            page.keyboard.type(clean_text, delay=20)
+        try:
+            ta.evaluate(
+                "el => { el.dispatchEvent(new Event('input', { bubbles: true })); "
+                "el.dispatchEvent(new Event('change', { bubbles: true })); }"
+            )
+        except Exception:
+            pass
+        page.wait_for_timeout(700)
+
+        submit_btn = page.locator("span.send").first
+        submit_btn.wait_for(state="visible", timeout=10000)
+        enabled = False
+        for _ in range(10):
+            cls = submit_btn.get_attribute("class") or ""
+            if "disabled" not in cls.split():
+                enabled = True
+                break
+            page.wait_for_timeout(400)
+        if not enabled:
+            try:
+                page.keyboard.type(" ")
+                page.keyboard.press("Backspace")
+                page.wait_for_timeout(600)
+                cls = submit_btn.get_attribute("class") or ""
+                enabled = "disabled" not in cls.split()
+            except Exception:
+                pass
+        if not enabled:
+            return {
+                "status": "FAILED",
+                "article_url": target_url,
+                "comment": clean_text,
+                "source": source,
+                "waited_seconds": round(time.monotonic() - started, 1),
+                "message": "填入评论后百家号「发表」按钮仍为 disabled",
+            }
+
+        submit_btn.click(timeout=10000)
+        confirmed = False
+        captcha_hit = False
+        for _ in range(10):
+            page.wait_for_timeout(900)
+            if _has_captcha_on_page(page):
+                captcha_hit = True
+                break
+            check = page.evaluate(
+                """(snippet) => {
+                    const ta = document.querySelector('textarea.text-area[placeholder*="神评"], textarea.text-area');
+                    const taEmpty = !ta || !(ta.value || '').trim();
+                    const body = (document.body?.innerText || '').replace(/\\s+/g, '');
+                    const found = snippet ? body.includes(snippet) : false;
+                    const toastOk = /发表成功|评论成功|发布成功/.test(body.slice(-1200));
+                    return { taEmpty, found, toastOk };
+                }""",
+                snippet,
+            )
+            if check.get("found") or check.get("toastOk") or check.get("taEmpty"):
+                confirmed = True
+                break
+        if captcha_hit:
+            return {
+                "status": "CAPTCHA_REQUIRED",
+                "article_url": target_url,
+                "comment": clean_text,
+                "source": source,
+                "waited_seconds": round(time.monotonic() - started, 1),
+                "message": "点击发表后触发安全验证",
+            }
+        return {
+            "status": "COMMENTED" if confirmed else "SUBMITTED_UNCONFIRMED",
+            "article_url": target_url,
+            "comment": clean_text,
+            "source": source,
+            "waited_seconds": round(time.monotonic() - started, 1),
+            "confirmed": confirmed,
+        }
+    except Exception as exc:
+        return {
+            "status": "FAILED",
+            "article_url": target_url,
+            "comment": clean_text,
+            "source": source,
+            "waited_seconds": round(time.monotonic() - started, 1),
+            "message": str(exc),
+        }
+
+
+def _select_douyin_work_if_needed(page: Any, title: str) -> dict[str, Any]:
+    """Ensure the currently selected work on Douyin creator comment page matches title."""
+    current = page.evaluate(
+        """() => {
+            const el = document.querySelector('[class*="title-"]');
+            return (el && el.innerText || '').trim();
+        }"""
+    )
+    if not title or _title_matches(current, title):
+        return {"ok": True, "matched_title": current[:120]}
+
+    # Attempt clicking 选择作品 to pick the matching item
+    try:
+        switcher = page.get_by_text("选择作品", exact=True).first
+        switcher.click(timeout=5000)
+        page.wait_for_timeout(1500)
+        candidates = page.evaluate(
+            """() => {
+                return Array.from(document.querySelectorAll('[role="dialog"] [class*="title-"], [class*="modal"] [class*="title-"], [class*="drawer"] [class*="title-"]'))
+                    .map((el, idx) => ({ idx, text: (el.innerText || '').trim() }));
+            }"""
+        )
+        for cand in candidates:
+            if _title_matches(cand.get("text", ""), title):
+                page.locator('[role="dialog"] [class*="title-"], [class*="modal"] [class*="title-"], [class*="drawer"] [class*="title-"]').nth(cand["idx"]).click(timeout=5000)
+                page.wait_for_timeout(2000)
+                return {"ok": True, "matched_title": cand["text"][:120], "switched": True}
+    except Exception as exc:
+        return {"ok": False, "current": current[:120], "message": f"切换抖音作品失败：{exc}"}
+
+    return {"ok": False, "current": current[:120], "message": f"未在抖音评论管理页找到匹配作品：{title}"}
+
+
+def post_douyin_self_comment(
+    page: Any,
+    comment_text: str,
+    *,
+    title: str = "",
+    source: str = "override",
+    max_wait_seconds: int = 30,
+    poll_interval: int = 5,
+) -> dict[str, Any]:
+    """Post one self-comment via Douyin creator center interactive/comment page."""
+    clean_text = sanitize_comment(comment_text)
+    if not clean_text:
+        return {"status": "SKIPPED_EMPTY", "comment": "", "source": source}
+
+    snippet = _snippet_for_match(clean_text)
+    started = time.monotonic()
+    deadline = started + max(0, max_wait_seconds)
+    last_reason = ""
+    page_url = DOUYIN_COMMENT_MANAGE_URL
+
+    while True:
+        try:
+            page.goto(DOUYIN_COMMENT_MANAGE_URL, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(4500)
+            page_url = page.url
+            if "login" in page.url.lower() or "sso" in page.url.lower():
+                return {
+                    "status": "LOGIN_REQUIRED",
+                    "url": page_url,
+                    "comment": clean_text,
+                    "source": source,
+                    "waited_seconds": round(time.monotonic() - started, 1),
+                    "message": "抖音登录态失效，请重新运行 publish_douyin_article.py --login",
+                }
+            if _has_captcha_on_page(page):
+                return {
+                    "status": "CAPTCHA_REQUIRED",
+                    "url": page_url,
+                    "comment": clean_text,
+                    "source": source,
+                    "waited_seconds": round(time.monotonic() - started, 1),
+                    "message": "抖音评论管理页触发安全验证，已跳过自动评论",
+                }
+
+            sel = _select_douyin_work_if_needed(page, title)
+            if not sel.get("ok"):
+                last_reason = sel.get("message", "当前作品与目标标题不匹配")
+            else:
+                dom = page.evaluate(
+                    """(snippet) => {
+                        const ed = document.querySelector('[contenteditable="true"][placeholder*="有爱评论"], [contenteditable="true"][aria-placeholder*="有爱评论"]');
+                        const body = (document.body?.innerText || '').replace(/\\s+/g, '');
+                        const already = snippet ? body.includes(snippet) : false;
+                        return { hasInput: !!ed, already };
+                    }""",
+                    snippet,
+                )
+                if dom.get("already"):
+                    return {
+                        "status": "ALREADY_COMMENTED",
+                        "url": page_url,
+                        "matched_title": sel.get("matched_title", ""),
+                        "comment": clean_text,
+                        "source": source,
+                        "waited_seconds": round(time.monotonic() - started, 1),
+                    }
+                if dom.get("hasInput"):
+                    ed = page.locator('[contenteditable="true"][placeholder*="有爱评论"], [contenteditable="true"][aria-placeholder*="有爱评论"]').first
+                    ed.scroll_into_view_if_needed(timeout=5000)
+                    ed.click(timeout=5000)
+                    page.wait_for_timeout(400)
+                    try:
+                        page.keyboard.insert_text(clean_text)
+                    except Exception:
+                        page.keyboard.type(clean_text, delay=20)
+                    try:
+                        ed.evaluate(
+                            "el => { el.dispatchEvent(new Event('input', { bubbles: true })); "
+                            "el.dispatchEvent(new Event('change', { bubbles: true })); }"
+                        )
+                    except Exception:
+                        pass
+                    page.wait_for_timeout(800)
+
+                    send_btn = page.locator('button:has-text("发送")').first
+                    send_btn.wait_for(state="visible", timeout=10000)
+                    enabled = False
+                    for _ in range(10):
+                        dis = send_btn.get_attribute("disabled")
+                        aria_dis = send_btn.get_attribute("aria-disabled")
+                        if dis is None and aria_dis != "true":
+                            enabled = True
+                            break
+                        page.wait_for_timeout(400)
+                    if not enabled:
+                        return {
+                            "status": "FAILED",
+                            "url": page_url,
+                            "matched_title": sel.get("matched_title", ""),
+                            "comment": clean_text,
+                            "source": source,
+                            "waited_seconds": round(time.monotonic() - started, 1),
+                            "message": "填入评论后抖音「发送」按钮仍为 disabled",
+                        }
+
+                    send_btn.click(timeout=10000)
+                    confirmed = False
+                    captcha_hit = False
+                    for _ in range(10):
+                        page.wait_for_timeout(900)
+                        if _has_captcha_on_page(page):
+                            captcha_hit = True
+                            break
+                        check = page.evaluate(
+                            """(snippet) => {
+                                const ed = document.querySelector('[contenteditable="true"][placeholder*="有爱评论"], [contenteditable="true"][aria-placeholder*="有爱评论"]');
+                                const edEmpty = !ed || !(ed.innerText || '').trim();
+                                const body = (document.body?.innerText || '').replace(/\\s+/g, '');
+                                const found = snippet ? body.includes(snippet) : false;
+                                const toastOk = /发送成功|评论成功|发布成功/.test(body.slice(-1200));
+                                return { edEmpty, found, toastOk };
+                            }""",
+                            snippet,
+                        )
+                        if check.get("found") or check.get("toastOk") or check.get("edEmpty"):
+                            confirmed = True
+                            break
+                    if captcha_hit:
+                        return {
+                            "status": "CAPTCHA_REQUIRED",
+                            "url": page_url,
+                            "matched_title": sel.get("matched_title", ""),
+                            "comment": clean_text,
+                            "source": source,
+                            "waited_seconds": round(time.monotonic() - started, 1),
+                            "message": "点击发送后触发安全验证",
+                        }
+                    return {
+                        "status": "COMMENTED" if confirmed else "SUBMITTED_UNCONFIRMED",
+                        "url": page_url,
+                        "matched_title": sel.get("matched_title", ""),
+                        "comment": clean_text,
+                        "source": source,
+                        "waited_seconds": round(time.monotonic() - started, 1),
+                        "confirmed": confirmed,
+                    }
+                last_reason = "抖音评论管理页未找到评论输入框"
+        except Exception as exc:
+            last_reason = str(exc)
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        page.wait_for_timeout(int(min(max(1, poll_interval), remaining) * 1000))
+
+    return {
+        "status": "FAILED",
+        "url": page_url,
+        "comment": clean_text,
+        "source": source,
+        "waited_seconds": round(time.monotonic() - started, 1),
+        "message": last_reason or "抖音自评失败",
+    }

@@ -150,6 +150,58 @@ class TestPostSelfComment(unittest.TestCase):
             self.assertEqual(data["comment"], "这是一条测试自评。")
             self.assertEqual(data["source"], "html_comment")
 
+    def test_resolve_platforms_supports_all_douyin_baijiahao(self):
+        self.assertEqual(
+            psc.resolve_platforms("all", pgc_id="", post_url=""),
+            ["toutiao", "youtube", "douyin", "baijiahao"],
+        )
+        self.assertEqual(
+            psc.resolve_platforms("douyin,baijiahao", pgc_id="", post_url=""),
+            ["douyin", "baijiahao"],
+        )
+        self.assertEqual(
+            psc.resolve_platforms("", pgc_id="", post_url="", baijiahao_url="https://baijiahao.baidu.com/s?id=123"),
+            ["baijiahao"],
+        )
+
+    def test_baijiahao_self_comment_posts_and_confirms(self):
+        page = _FakePage(
+            eval_seq=[
+                False,  # captcha
+                {"hasInput": True, "already": False},
+                False,  # captcha after click
+                {"taEmpty": True, "found": True, "toastOk": False},
+            ],
+            attrs={("span.send", "class"): "send"},
+        )
+        res = self_comment.post_baijiahao_self_comment(
+            page,
+            "https://baijiahao.baidu.com/s?id=1885358734050381797",
+            "补个小习惯：问完大事再补一句。",
+        )
+        self.assertEqual(res["status"], "COMMENTED")
+        self.assertTrue(res["confirmed"])
+        self.assertEqual(page.typed, ["补个小习惯：问完大事再补一句。"])
+
+    def test_douyin_self_comment_posts_on_matching_work(self):
+        page = _FakePage(
+            eval_seq=[
+                False,  # captcha
+                "AI竟推翻了46%的原答案？。遇到拿不准的租房扣款",  # current selected work title
+                {"hasInput": True, "already": False},
+                False,  # captcha after click
+                {"edEmpty": True, "found": True, "toastOk": False},
+            ],
+        )
+        res = self_comment.post_douyin_self_comment(
+            page,
+            "补个小习惯：问完大事再补一句。",
+            title="只问一句“你确定吗”，AI竟推翻了46%的原答案？",
+        )
+        self.assertEqual(res["status"], "COMMENTED")
+        self.assertTrue(res["confirmed"])
+        self.assertEqual(page.typed, ["补个小习惯：问完大事再补一句。"])
+
 
 if __name__ == "__main__":
     unittest.main()
