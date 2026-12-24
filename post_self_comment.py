@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Standalone self-comment poster for Toutiao, YouTube Community, Douyin, and Baijiahao.
+"""Standalone self-comment poster for Toutiao, YouTube Community, and Baijiahao.
 
 Intended for manual post-review confirmation: publish first (now skips
 self-comment by default), wait until you confirm review has passed, then run
-this script on demand to submit the first comment.
+this script on demand to submit the first comment. Douyin self-comment is
+intentionally excluded (triggers security CAPTCHA); copy the printed `comment`
+text to post manually on Douyin.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import self_comment  # noqa: E402
 PGC_ID_URL_RE = re.compile(r"/(?:article|item)/(\d+)")
 DIGITS_ONLY_RE = re.compile(r"^\d{10,}$")
 HEADING_H1_RE = re.compile(r"^#\s+(.+)$")
-VALID_PLATFORMS = ("toutiao", "youtube", "douyin", "baijiahao")
+VALID_PLATFORMS = ("toutiao", "youtube", "baijiahao")
 OK_STATUSES = frozenset({"COMMENTED", "ALREADY_COMMENTED"})
 
 
@@ -210,43 +212,6 @@ def _post_youtube(payload: dict[str, Any]) -> dict[str, Any]:
                 pass
 
 
-def _post_douyin(payload: dict[str, Any]) -> dict[str, Any]:
-    from patchright.sync_api import sync_playwright
-
-    account = str(payload.get("douyin_account") or "default")
-    cookie_file = SAU_DIR / "cookies" / f"douyin_{account}.json"
-    if not cookie_file.is_file():
-        return {
-            "status": "LOGIN_REQUIRED",
-            "message": f"未找到抖音 Cookie 文件：{cookie_file}，请先运行 publish_douyin_article.py --login 登录一次。",
-        }
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            channel="chrome",
-            headless=bool(payload.get("headless", True)),
-            args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
-        )
-        try:
-            ctx = browser.new_context(
-                storage_state=str(cookie_file),
-                viewport={"width": 1360, "height": 900},
-            )
-            page = ctx.new_page()
-            return self_comment.post_douyin_self_comment(
-                page,
-                str(payload["comment"]),
-                title=str(payload.get("title") or ""),
-                source=str(payload.get("source") or "override"),
-                max_wait_seconds=int(payload.get("timeout", 30)),
-            )
-        finally:
-            try:
-                browser.close()
-            except Exception:
-                pass
-
-
 def _post_baijiahao(payload: dict[str, Any]) -> dict[str, Any]:
     from patchright.sync_api import sync_playwright
 
@@ -291,7 +256,6 @@ def _run_worker(payload: dict[str, Any]) -> int:
     dispatch = {
         "toutiao": _post_toutiao,
         "youtube": _post_youtube,
-        "douyin": _post_douyin,
         "baijiahao": _post_baijiahao,
     }
     for plat in platforms:
@@ -310,6 +274,7 @@ def _run_worker(payload: dict[str, Any]) -> int:
         "status": overall,
         "comment": payload["comment"],
         "source": payload["source"],
+        "manual_note": "抖音已移除自动自评（避免触发安全验证），请直接复制上方 comment 手动发送。",
         "platforms": results,
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
@@ -322,20 +287,19 @@ def _run_worker(payload: dict[str, Any]) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Post a self-comment to already-published Toutiao, YouTube Community, Douyin, and/or Baijiahao posts."
+        description="Post a self-comment to already-published Toutiao, YouTube Community, and/or Baijiahao posts (Douyin excluded; copy printed comment manually)."
     )
     parser.add_argument(
         "--platform",
         default="",
-        help="Target platform(s): toutiao, youtube, douyin, baijiahao, both (toutiao+youtube), all, or comma-separated.",
+        help="Target platform(s): toutiao, youtube, baijiahao, both (toutiao+youtube), all (toutiao+youtube+baijiahao), or comma-separated.",
     )
     parser.add_argument("--md", type=Path, default=None, help="Article Markdown path (extracts <!-- SELF_COMMENT -->, title, and sibling receipts).")
     parser.add_argument("--comment", default="", help="Explicit comment text (overrides <!-- SELF_COMMENT --> in --md).")
-    parser.add_argument("--title", default="", help="Article/note title override for locating Douyin/Baijiahao posts.")
+    parser.add_argument("--title", default="", help="Article/note title override for locating Baijiahao posts.")
     parser.add_argument("--pgc-id", default="", help="Toutiao pgc_id or full article URL.")
     parser.add_argument("--post-url", default="", help="YouTube Community Post URL.")
     parser.add_argument("--baijiahao-url", default="", help="Optional Baijiahao public article URL (baijiahao.baidu.com/s?id=...).")
-    parser.add_argument("--douyin-account", default="default", help="Douyin cookie alias (default: default).")
     parser.add_argument("--baijiahao-account", default="default", help="Baijiahao cookie alias (default: default).")
     parser.add_argument("--timeout", type=int, default=30, help="Max wait seconds per platform (default: 30).")
     parser.add_argument(
@@ -382,7 +346,7 @@ def main() -> int:
     if not platforms:
         print(
             json.dumps(
-                {"status": "ERROR", "error": "无法确定目标平台，请传 --platform（如 douyin,baijiahao / all）或 --pgc-id / --post-url。"},
+                {"status": "ERROR", "error": "无法确定目标平台，请传 --platform（如 toutiao,youtube,baijiahao / all；抖音已移除自动自评）或 --pgc-id / --post-url。"},
                 ensure_ascii=False,
             )
         )
@@ -392,9 +356,6 @@ def main() -> int:
         return 1
     if "youtube" in platforms and not post_url:
         print(json.dumps({"status": "ERROR", "error": "YouTube 评论需要 --post-url（或同目录回执 JSON）。"}, ensure_ascii=False))
-        return 1
-    if "douyin" in platforms and not title:
-        print(json.dumps({"status": "ERROR", "error": "抖音评论需要 --title 或带 H1 的 --md 用于匹配作品。"}, ensure_ascii=False))
         return 1
     if "baijiahao" in platforms and not baijiahao_url and not title:
         print(json.dumps({"status": "ERROR", "error": "百家号评论需要 --baijiahao-url、--title 或带 H1 的 --md。"}, ensure_ascii=False))
@@ -421,7 +382,6 @@ def main() -> int:
         "post_url": post_url,
         "baijiahao_url": baijiahao_url,
         "title": title,
-        "douyin_account": args.douyin_account,
         "baijiahao_account": args.baijiahao_account,
         "comment": comment_text,
         "source": comment_source,
