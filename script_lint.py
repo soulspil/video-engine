@@ -119,9 +119,22 @@ FORMULAIC_OPENING_RE = re.compile(
     r"^[^。！？!?]{2,24}[？?，,]\s*多半(没坏|不行|是|不是|没用)"
 )
 
-# Stiff documentary/manual transition ("XX官方文档写了" / "翻开底层文档就知道")
-STIFF_DOC_TRANSITION_RE = re.compile(
-    r"(官方(支持)?文档|官方说明书)(里)?写(了|道|得清楚)|翻开底层文档就知道"
+# Disallowed directory/column-name opening in first 3 seconds ("今天讲X大禁忌 / 官方3步法")
+COLUMN_OPENING_RE = re.compile(
+    r"^(?:今天|这期|本期|这条视频|咱们今天)?(?:先|来|给你|带你)?(?:讲|聊|说|盘点|分享|拆解|总结)(?:一下)?\s*[一二三四五六七八九十两\d]+\s*(?:大|个|条|种|招|步|坑|误区|禁忌|技巧|方法|铁律)"
+    r"|^(?:官方|必看|记住这|收藏这)\s*[一二三四五六七八九十两\d]+\s*(?:大禁忌|步法|个避坑|条铁律|个误区|招)"
+)
+
+# Stiff filler transition ("翻开底层文档就知道"); concrete verifiable citations like "XX官方支持文档写了" are allowed & required by Rule 3
+STIFF_DOC_TRANSITION_RE = re.compile(r"翻开底层文档就知道")
+
+# Vague official attribution ("官方提醒/官方说") without concrete verifiable doc/standard type nearby
+VAGUE_OFFICIAL_SOURCE_RE = re.compile(
+    r"(?:官方|有关部门|权威部门|厂家|厂商)(?:提醒|警告|建议|提示|表示|称|说|强调)"
+)
+CONCRETE_SOURCE_TYPE_RE = re.compile(
+    r"支持文档|官方文档|技术文档|开发者文档|帮助中心|说明书|手册|白皮书|国标|GB\s*\d*|国家标准|行业标准|标准|条款|规范|公告|指南|通报|FAQ|论文",
+    re.IGNORECASE,
 )
 
 # TTS phrase protection: number+unit across line breaks or split inside a line
@@ -174,13 +187,9 @@ QUICK_SELF_CHECK_CUE_RE = re.compile(
     r"(?:快速确认|怎么看自己|怎么判断自己|查一下|搜(?:一下|具体)?机型|机型参数|设置里看|系统设置|关于本机|看标识|看铭牌|看标签|看参数|看规格表|对号入座|属于哪一种)"
 )
 
-# Binary-choice ending ("A 还是 B")
-ENDING_BINARY_CHOICE_RE = re.compile(
-    r"(是.{1,15}还是.{1,15}|你会.{1,15}还是.{1,15})"
-)
-# Farewell / wrap-up clichés that trigger premature swipe-away
+# Farewell / engagement-begging / empty rhetorical-question clichés that weaken the ending
 ENDING_CLICHE_FAREWELL_RE = re.compile(
-    r"(下期见|下期拆给你看|顺便留个坑|关注不迷路|点赞收藏关注|总结如下|速记清单|我们下期再见)"
+    r"(下期见|下期拆给你看|顺便留个坑|关注不迷路|点赞收藏关注|点赞收藏|求赞|求关注|点个赞|记得点赞|关注我|评论区扣|你学会了吗|你中招了吗|你踩坑了吗|你遇到过吗|是不是很神奇|总结如下|速记清单|我们下期再见)"
 )
 # Mid-roll re-hook / twist cue expected around 15-20s in longer scripts
 MID_REHOOK_CUE_RE = re.compile(
@@ -867,6 +876,10 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
             errors.append(
                 "开场前 2 秒禁用「……？多半没坏/多半不行」模板泄底句式，请改用具体荒诞痛点细节 + 反常识悬念钩子。"
             )
+        elif COLUMN_OPENING_RE.match(first_chunk.strip()):
+            errors.append(
+                f"开场避坑：前 3 秒严禁以目录/栏目名起手（「{first_chunk.strip()}」），请直接用打破常识的冲突结论或具体痛点切入，再展开清单。"
+            )
         elif first_sentence_chars > 18:
             warnings.append(
                 f"首句偏长（{first_sentence_chars} 字 > 18 字建议上限）：「{first_chunk}」，建议把长背景放到第二句，前 3 秒直接用具体荒诞痛点细节 + 反常识钩子抓人。"
@@ -874,8 +887,15 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
 
     for _ in STIFF_DOC_TRANSITION_RE.finditer(joined_flat):
         errors.append(
-            "禁用生硬的「XX官方文档写了 / 翻开底层文档就知道」书面转场，请交给视觉推镜高亮文档，口播直接顺滑说结论或因果衔接。"
+            "禁用生硬过渡词「翻开底层文档就知道」，请直接顺滑说出可核验的出处类型（如「XX官方支持文档写了」「XX国标规定」）及核心结论。"
         )
+    for m_vague in VAGUE_OFFICIAL_SOURCE_RE.finditer(joined_flat):
+        ctx_start = max(0, m_vague.start() - 12)
+        ctx_end = min(len(joined_flat), m_vague.end() + 12)
+        if not CONCRETE_SOURCE_TYPE_RE.search(joined_flat[ctx_start:ctx_end]):
+            errors.append(
+                f"权威出处过于模糊：命中「{m_vague.group(0)}」且上下文未写明可核验出处类型；请补全具体出处（如「XX官方支持文档明确写了」「XX国标规定」），无法核验一手官方出处时须降级为「多数维修/行业经验」或「实测现象」。"
+            )
 
     for m_bio in BIO_MISCONCEPTION_RE.finditer(joined_flat):
         errors.append(
@@ -923,13 +943,9 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
 
     # Tier-1 zero-tolerance AI slop & Platform ad rules (checked across joined sentences)
     sentences = [s.strip() for s in re.split(r"(?<=[。！？!?])", joined_flat) if s.strip()]
-    if sentences and ENDING_BINARY_CHOICE_RE.search(sentences[-1]):
-        warnings.append(
-            "结尾互动检测到「A 还是 B」二选一句式，建议优先轮换使用「吐槽接龙型」或「下期埋钩型」以提升真实评论率。"
-        )
     if sentences and ENDING_CLICHE_FAREWELL_RE.search(sentences[-1]):
         warnings.append(
-            "结尾检测到「总结/下期见/关注」类告别词，极易触发观众提前滑走；建议快刀收尾，用一句反问或强结论直接结束。"
+            "结尾检测到告别词/求赞求关注/空泛反问，请控制在 1 句话内干脆收尾，按选题二选一（不并存）：实操/急救类用 1 句可执行动作清单收口；认知/避坑类用 1 个与内容强相关的「A 还是 B」具体习惯二选一提问。"
         )
     if no_punct_chars >= 170 and len(sentences) >= 4:
         mid_body = "".join(sentences[1:-1])
