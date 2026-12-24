@@ -203,6 +203,39 @@ def _materialize_image_src(
     return None
 
 
+def _fenced_markdown(code: str, lang: str = "") -> str:
+    body = (code or "").strip("\n")
+    fence = "```"
+    while fence in body:
+        fence += "`"
+    opener = f"{fence}{lang}" if lang else fence
+    return f"{opener}\n{body}\n{fence}"
+
+
+def _escape_md_cell(text: str) -> str:
+    return (text or "").replace("\n", " ").replace("|", "\\|").strip()
+
+
+def _table_to_markdown(rows: list[list[str]]) -> str:
+    if not rows:
+        return ""
+    width = max(len(row) for row in rows)
+    norm = [list(row) + [""] * (width - len(row)) for row in rows]
+    header = [_escape_md_cell(c) for c in norm[0]]
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join("---" for _ in header) + " |",
+    ]
+    for row in norm[1:]:
+        lines.append("| " + " | ".join(_escape_md_cell(c) for c in row) + " |")
+    return "\n".join(lines)
+
+
+def _is_md_table_line(line: str) -> bool:
+    s = (line or "").strip()
+    return s.startswith("|") and s.count("|") >= 2
+
+
 def _merge_image_captions(raw_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Attach following ▲ caption paragraphs to the preceding image block."""
     out: list[dict[str, Any]] = []
@@ -262,6 +295,12 @@ class _ArticleHTMLParser(HTMLParser):
         self._tag_items: list[str] = []
         self._in_tag_item = False
         self._tag_item_parts: list[str] = []
+        self._in_pre = False
+        self._pre_parts: list[str] = []
+        self._in_table = False
+        self._table_rows: list[list[str]] = []
+        self._table_row: list[str] | None = None
+        self._table_cell_parts: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         ad = {k: (v or "") for k, v in attrs}
@@ -312,6 +351,45 @@ class _ArticleHTMLParser(HTMLParser):
                 self._tag_item_parts = []
             return
 
+        if tag == "div" and "prompt-label" in classes:
+            self._flush_block()
+            self._block_tag = "prompt-label"
+            self._text_parts = []
+            self._styles = []
+            self._style_stack = []
+            self._img_in_block = None
+            return
+        if tag == "pre":
+            self._flush_block()
+            self._in_pre = True
+            self._pre_parts = []
+            return
+        if tag == "table":
+            self._flush_block()
+            self._in_table = True
+            self._table_rows = []
+            self._table_row = None
+            self._table_cell_parts = None
+            return
+        if self._in_table:
+            if tag == "tr":
+                self._finish_table_cell()
+                self._table_row = []
+            elif tag in ("td", "th"):
+                self._finish_table_cell()
+                self._table_cell_parts = []
+            elif tag == "br" and self._table_cell_parts is not None:
+                self._table_cell_parts.append(" ")
+            return
+        if tag == "figcaption":
+            if self._block_tag is not None:
+                self._flush_block()
+            self._block_tag = "figcaption"
+            self._text_parts = []
+            self._styles = []
+            self._style_stack = []
+            return
+
         if tag in ("strong", "b"):
             self._style_stack.append("Bold")
             return
@@ -319,7 +397,10 @@ class _ArticleHTMLParser(HTMLParser):
             self._style_stack.append("Italic")
             return
         if tag == "br":
-            self._text_parts.append("\n")
+            if self._in_pre:
+                self._pre_parts.append("\n")
+            else:
+                self._text_parts.append("\n")
             return
         if tag == "img":
             self._handle_img(ad)
@@ -365,6 +446,31 @@ class _ArticleHTMLParser(HTMLParser):
                         self.in_scope = False
             return
 
+        if self._in_pre:
+            if tag == "pre":
+                self._flush_pre()
+            return
+
+        if self._in_table:
+            if tag in ("td", "th"):
+                self._finish_table_cell()
+            elif tag == "tr":
+                self._finish_table_cell()
+                if self._table_row is not None:
+                    self._table_rows.append(self._table_row)
+                    self._table_row = None
+            elif tag == "table":
+                self._finish_table_cell()
+                if self._table_row is not None:
+                    self._table_rows.append(self._table_row)
+                    self._table_row = None
+                self._flush_table()
+            return
+
+        if tag == "figcaption" and self._block_tag == "figcaption":
+            self._flush_figcaption()
+            return
+
         if tag in ("strong", "b", "em", "i"):
             if self._style_stack:
                 self._style_stack.pop()
@@ -380,6 +486,9 @@ class _ArticleHTMLParser(HTMLParser):
                 self._list_type = None
             return
 
+        if tag == "div" and self._block_tag == "prompt-label":
+            self._flush_block()
+
         if tag in ("div", "section", "article", "main", "body"):
             self.scope_depth -= 1
             if self.scope_depth <= 0:
@@ -391,7 +500,17 @@ class _ArticleHTMLParser(HTMLParser):
             if data:
                 self._tag_item_parts.append(data)
             return
-        if not self.in_scope or self.skip_depth or self._block_tag is None:
+        if not self.in_scope or self.skip_depth:
+            return
+        if self._in_pre:
+            if data:
+                self._pre_parts.append(data)
+            return
+        if self._in_table and self._table_cell_parts is not None:
+            if data:
+                self._table_cell_parts.append(data)
+            return
+        if self._block_tag is None:
             return
         if not data:
             return
@@ -405,6 +524,8 @@ class _ArticleHTMLParser(HTMLParser):
             )
 
     def _handle_img(self, ad: dict[str, str]) -> None:
+        if self._img_in_block is not None:
+            self._flush_block()
         path = _materialize_image_src(ad.get("src", ""), self.base_dir, self.assets_dir)
         if not path:
             return
@@ -424,9 +545,18 @@ class _ArticleHTMLParser(HTMLParser):
             if len(self.image_paths) < self.max_images:
                 if path not in self.image_paths:
                     self.image_paths.append(path)
-                self.body_images.append(ParsedImage(path=path, alt=alt, caption=""))
+                self.body_images.append(
+                    ParsedImage(
+                        path=path, alt=alt, caption=img.get("caption") or ""
+                    )
+                )
                 self.raw_blocks.append(
-                    {"kind": "image", "path": path, "alt": alt, "caption": ""}
+                    {
+                        "kind": "image",
+                        "path": path,
+                        "alt": alt,
+                        "caption": img.get("caption") or "",
+                    }
                 )
             self._block_tag = None
             self._text_parts = []
@@ -439,12 +569,13 @@ class _ArticleHTMLParser(HTMLParser):
             # mixed: emit image then text
             path = img["path"]
             alt = img["alt"]
+            caption = img.get("caption") or ""
             if len(self.image_paths) < self.max_images:
                 if path not in self.image_paths:
                     self.image_paths.append(path)
-                self.body_images.append(ParsedImage(path=path, alt=alt, caption=""))
+                self.body_images.append(ParsedImage(path=path, alt=alt, caption=caption))
                 self.raw_blocks.append(
-                    {"kind": "image", "path": path, "alt": alt, "caption": ""}
+                    {"kind": "image", "path": path, "alt": alt, "caption": caption}
                 )
 
         tag = self._block_tag
@@ -480,6 +611,9 @@ class _ArticleHTMLParser(HTMLParser):
         else:
             block_type = "unstyled"
 
+        if tag == "prompt-label" and text and not styles:
+            styles = [{"offset": 0, "length": utf16_len(text), "style": "Bold"}]
+
         # markdown parser uses lowercase "bold"/"italic"
         norm_styles = [
             {
@@ -500,6 +634,56 @@ class _ArticleHTMLParser(HTMLParser):
             if tags:
                 block["hashtags"] = tags
         self.raw_blocks.append(block)
+
+    def _flush_pre(self) -> None:
+        text = html_lib.unescape("".join(self._pre_parts)).strip("\n")
+        self._in_pre = False
+        self._pre_parts = []
+        if not text.strip() or is_douyin_short_title(text):
+            return
+        self.raw_blocks.append(
+            {"kind": "markdown", "markdown": _fenced_markdown(text)}
+        )
+
+    def _finish_table_cell(self) -> None:
+        if self._table_cell_parts is None:
+            return
+        cell = html_lib.unescape("".join(self._table_cell_parts))
+        cell = re.sub(r"\s+", " ", cell).strip()
+        if self._table_row is None:
+            self._table_row = []
+        self._table_row.append(cell)
+        self._table_cell_parts = None
+
+    def _flush_table(self) -> None:
+        rows = [row for row in self._table_rows if any(cell.strip() for cell in row)]
+        self._in_table = False
+        self._table_rows = []
+        self._table_row = None
+        self._table_cell_parts = None
+        markdown = _table_to_markdown(rows)
+        if not markdown:
+            return
+        self.raw_blocks.append({"kind": "markdown", "markdown": markdown})
+
+    def _flush_figcaption(self) -> None:
+        text = html_lib.unescape("".join(self._text_parts)).strip()
+        self._block_tag = None
+        self._text_parts = []
+        self._styles = []
+        self._style_stack = []
+        if not text or is_douyin_short_title(text):
+            return
+        if self._img_in_block is not None:
+            self._img_in_block["caption"] = text
+            return
+        if self.raw_blocks and self.raw_blocks[-1].get("kind") == "image":
+            if not self.raw_blocks[-1].get("caption"):
+                self.raw_blocks[-1]["caption"] = text
+            return
+        self.raw_blocks.append(
+            {"kind": "text", "type": "unstyled", "text": text, "styles": []}
+        )
 
     def _flush_tag_line(self) -> None:
         text = " ".join(self._tag_items).strip()
@@ -699,8 +883,9 @@ def parse_markdown_document(
             i += 1
             continue
 
-        # fenced code → plain unstyled
+        # fenced code → markdown entity (X Articles code blocks)
         if stripped.startswith("```"):
+            lang = stripped[3:].strip()
             i += 1
             code_lines: list[str] = []
             while i < len(lines) and not lines[i].strip().startswith("```"):
@@ -709,8 +894,20 @@ def parse_markdown_document(
             if i < len(lines):
                 i += 1
             plain = "\n".join(code_lines)
+            if plain.strip():
+                raw_blocks.append(
+                    {"kind": "markdown", "markdown": _fenced_markdown(plain, lang)}
+                )
+            continue
+
+        if _is_md_table_line(stripped):
+            table_lines = [stripped]
+            i += 1
+            while i < len(lines) and _is_md_table_line(lines[i]):
+                table_lines.append(lines[i].strip())
+                i += 1
             raw_blocks.append(
-                {"kind": "text", "type": "unstyled", "text": plain, "styles": []}
+                {"kind": "markdown", "markdown": "\n".join(table_lines)}
             )
             continue
 
@@ -784,6 +981,34 @@ def build_content_state(
                                 }
                             ],
                         },
+                    },
+                }
+            )
+            blocks.append(
+                {
+                    "key": next_block_key(),
+                    "text": " ",
+                    "type": "atomic",
+                    "entity_ranges": [
+                        {"offset": 0, "length": 1, "key": ek}
+                    ],
+                }
+            )
+            continue
+
+        if raw["kind"] == "markdown":
+            markdown = (raw.get("markdown") or "").strip()
+            if not markdown:
+                continue
+            ek = entity_key_n
+            entity_key_n += 1
+            entities.append(
+                {
+                    "key": str(ek),
+                    "value": {
+                        "type": "markdown",
+                        "mutability": "mutable",
+                        "data": {"markdown": markdown},
                     },
                 }
             )

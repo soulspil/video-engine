@@ -335,6 +335,93 @@ class ContentStateTests(unittest.TestCase):
             self.assertIn("OpenAI", texts_h)
             self.assertIn("效率工具", texts_h)
 
+    def test_html_prompt_table_and_figcaption_kept(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            png = (
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
+                b"\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+                b"\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05"
+                b"\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+            )
+            (root / "fig.png").write_bytes(png)
+            html = root / "article.html"
+            html.write_text(
+                "<!DOCTYPE html><html><body><article>"
+                "<h1>提示词要带上</h1>"
+                "<p>先看场景。</p>"
+                "<figure>"
+                '<img src="fig.png" alt="示意图">'
+                "<figcaption>这是图注。</figcaption>"
+                "</figure>"
+                '<div class="prompt-label">可直接复制的 Prompt：</div>'
+                "<pre><code>请在当前打开的页面里找出问题留言。</code></pre>"
+                "<table><thead><tr><th>方案</th><th>月费</th></tr></thead>"
+                "<tbody><tr><td>Plus</td><td>$20 / 月</td></tr></tbody></table>"
+                "</article></body></html>",
+                encoding="utf-8",
+            )
+            doc = parse_article_document(html)
+            texts = [b.get("text", "") for b in doc.raw_blocks if b.get("kind") == "text"]
+            markdowns = [
+                b.get("markdown", "")
+                for b in doc.raw_blocks
+                if b.get("kind") == "markdown"
+            ]
+            joined_md = "\n".join(markdowns)
+            self.assertIn("可直接复制的 Prompt：", texts)
+            self.assertIn("请在当前打开的页面里找出问题留言。", joined_md)
+            self.assertIn("$20 / 月", joined_md)
+            img_blocks = [b for b in doc.raw_blocks if b.get("kind") == "image"]
+            self.assertEqual(img_blocks[0]["caption"], "这是图注。")
+            cs = build_content_state(doc, placeholder=True)
+            md_entities = [
+                e for e in cs["entities"] if e["value"]["type"] == "markdown"
+            ]
+            self.assertEqual(len(md_entities), 2)
+            self.assertTrue(
+                any("```" in e["value"]["data"]["markdown"] for e in md_entities)
+            )
+            self.assertTrue(
+                any("| 方案 | 月费 |" in e["value"]["data"]["markdown"] for e in md_entities)
+            )
+            captions = [
+                e["value"]["data"].get("caption")
+                for e in cs["entities"]
+                if e["value"]["type"] == "image"
+            ]
+            self.assertEqual(captions, ["这是图注。"])
+
+    def test_markdown_fence_and_table_become_markdown_entities(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            md = root / "article.md"
+            md.write_text(
+                "# 标题\n\n"
+                "正文一段。\n\n"
+                "```text\n"
+                "请复制这段提示词。\n"
+                "```\n\n"
+                "| 方案 | 月费 |\n"
+                "| --- | --- |\n"
+                "| Plus | $20 / 月 |\n",
+                encoding="utf-8",
+            )
+            doc = parse_article_document(md)
+            markdowns = [
+                b.get("markdown", "")
+                for b in doc.raw_blocks
+                if b.get("kind") == "markdown"
+            ]
+            self.assertEqual(len(markdowns), 2)
+            self.assertIn("请复制这段提示词。", markdowns[0])
+            self.assertIn("| Plus | $20 / 月 |", markdowns[1])
+            cs = build_content_state(doc, placeholder=True)
+            md_entities = [
+                e for e in cs["entities"] if e["value"]["type"] == "markdown"
+            ]
+            self.assertEqual(len(md_entities), 2)
+
     def test_resolve_prefers_md_over_html(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
