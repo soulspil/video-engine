@@ -246,12 +246,10 @@ def convert_html_to_markdown(
         title = html_path.stem
 
     header_tags: list[str] = []
-    header_el = root.find_first("header")
-    if header_el is not None:
-        for t_el in header_el.find_by_class("tag"):
-            tok = re.sub(r"\s+", "", t_el.get_text(strip=True)).lstrip("#")
-            if tok and len(tok) <= 24 and tok not in header_tags:
-                header_tags.append(tok)
+    for t_el in root.find_by_class("tag"):
+        tok = re.sub(r"\s+", "", t_el.get_text(strip=True)).lstrip("#")
+        if tok and len(tok) <= 24 and tok not in header_tags:
+            header_tags.append(tok)
 
     html_dir = html_path.parent.resolve()
     out_dir = out_md.parent.resolve()
@@ -316,7 +314,63 @@ def convert_html_to_markdown(
                 continue
             if child.classes & skip_classes:
                 continue
+            if name == "div" and "tags" in child.classes:
+                continue
+            if name == "div" and "prompt-label" in child.classes:
+                lbl = _clean_inline(_inline_children(child))
+                if lbl:
+                    blocks.append(f"**{lbl}**")
+                continue
+            if name == "div" and (child.classes & {"warning", "callout", "note", "tip"}):
+                q_lines: list[str] = []
+                p_nodes = child.find_all("p")
+                if p_nodes:
+                    for p_el in p_nodes:
+                        t = _clean_inline(_inline_children(p_el))
+                        if t:
+                            q_lines.append(f"> {t}")
+                else:
+                    t = _clean_inline(_inline_children(child))
+                    if t:
+                        q_lines.append(f"> {t}")
+                if q_lines:
+                    blocks.append("\n".join(q_lines))
+                continue
+            if name == "table":
+                rows = child.find_all("tr")
+                if rows:
+                    header_cells = rows[0].find_all("th")
+                    headers = [_collapse_ws(th.get_text(" ", strip=True)) for th in header_cells]
+                    data_rows = rows[1:] if header_cells else rows
+                    bullets: list[str] = []
+                    for tr in data_rows:
+                        cells = [_clean_inline(_inline_children(td)) for td in tr.find_all("td")]
+                        if not cells:
+                            continue
+                        lead = cells[0].replace("**", "").strip()
+                        details = [
+                            f"{h}：{val}" if h else val
+                            for h, val in zip(headers[1:], cells[1:])
+                            if val
+                        ] if headers else [val for val in cells[1:] if val]
+                        if details:
+                            bullets.append(f"- **{lead}**：" + "；".join(details))
+                        else:
+                            bullets.append(f"- **{lead}**")
+                    if bullets:
+                        blocks.append("\n".join(bullets))
+                continue
             if name in ("div", "section", "main", "article"):
+                has_block_child = any(
+                    isinstance(gc, _DomNode)
+                    and gc.tag in ("div", "section", "main", "article", "p", "ul", "ol", "table", "pre", "blockquote", "figure", "h1", "h2", "h3", "h4", "h5", "h6")
+                    for gc in child.children
+                )
+                if not has_block_child:
+                    txt = _clean_inline(_inline_children(child))
+                    if txt:
+                        blocks.append(txt)
+                        continue
                 _walk(child)
                 continue
             if name in ("h2", "h3", "h4", "h5", "h6"):

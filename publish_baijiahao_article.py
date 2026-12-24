@@ -181,21 +181,67 @@ def parse_article_for_baijiahao(
     segments: list[tuple[str, str]] = []
     html_parts: list[str] = []
     list_items: list[str] = []
+    list_tag: str | None = None
     quote_lines: list[str] = []
+    table_rows: list[list[str]] = []
+    in_fence = False
+    fence_char = ""
+    fence_lines: list[str] = []
     image_paths: list[Path] = []
     missing_images: list[str] = []
 
     def _flush_list() -> None:
+        nonlocal list_tag
         if list_items:
-            html_parts.append("<ul>" + "".join(list_items) + "</ul>")
+            tag = list_tag or "ul"
+            html_parts.append(f"<{tag}>" + "".join(list_items) + f"</{tag}>")
             list_items.clear()
+        list_tag = None
 
     def _flush_quote() -> None:
         if quote_lines:
             html_parts.append("<blockquote>" + "".join(f"<p>{q}</p>" for q in quote_lines) + "</blockquote>")
             quote_lines.clear()
 
+    def _flush_table() -> None:
+        if not table_rows:
+            return
+        headers = table_rows[0]
+        body_rows = [
+            r for r in table_rows[1:]
+            if not all(re.fullmatch(r":?-{2,}:?", c.strip()) for c in r if c.strip())
+        ]
+        items: list[str] = []
+        for row in body_rows:
+            if not row:
+                continue
+            lead = re.sub(r"\*\*(.+?)\*\*", r"\1", row[0]).strip()
+            details = [
+                f"{headers[idx]}：{val}" if idx < len(headers) and headers[idx] else val
+                for idx, val in enumerate(row[1:], start=1)
+                if val
+            ]
+            if details:
+                items.append(f"<li><strong>{_format_inline_md(lead)}</strong>：{_format_inline_md('；'.join(details))}</li>")
+            else:
+                items.append(f"<li><strong>{_format_inline_md(lead)}</strong></li>")
+        if items:
+            html_parts.append("<ul>" + "".join(items) + "</ul>")
+        table_rows.clear()
+
+    def _flush_fence() -> None:
+        nonlocal in_fence, fence_char
+        if fence_lines:
+            body_html = "".join(f"<p>{html.escape(ln)}</p>" for ln in fence_lines if ln.strip())
+            if body_html:
+                html_parts.append(f"<blockquote>{body_html}</blockquote>")
+            fence_lines.clear()
+        in_fence = False
+        fence_char = ""
+
     def _flush_html() -> None:
+        _flush_fence()
+        _flush_table()
         _flush_list()
         _flush_quote()
         if html_parts:
@@ -203,6 +249,9 @@ def parse_article_for_baijiahao(
             html_parts.clear()
 
     caption_re = re.compile(r"^▲\s*(.+)$")
+    fence_re = re.compile(r"^(`{3,}|~{3,})")
+    ul_re = re.compile(r"^[-*]\s+(.+)$")
+    ol_re = re.compile(r"^\d+[.)]\s+(.+)$")
     idx = 0
     while idx < len(lines):
         raw_line = lines[idx]
@@ -213,10 +262,34 @@ def parse_article_for_baijiahao(
         if cur_idx == tags_line_idx and not keep_hashtags:
             continue
         line = raw_line.strip()
+        fence_m = fence_re.match(line)
+        if fence_m:
+            marker_char = fence_m.group(1)[0]
+            if not in_fence:
+                _flush_table()
+                _flush_list()
+                _flush_quote()
+                in_fence = True
+                fence_char = marker_char
+                fence_lines.clear()
+                continue
+            if marker_char == fence_char:
+                _flush_fence()
+                continue
+        if in_fence:
+            fence_lines.append(raw_line.rstrip())
+            continue
         if not line:
+            _flush_table()
             _flush_list()
             _flush_quote()
             continue
+        if line.startswith("|") and line.endswith("|") and line.count("|") >= 2:
+            _flush_list()
+            _flush_quote()
+            table_rows.append([c.strip() for c in line.strip("|").split("|")])
+            continue
+        _flush_table()
 
         img_m = IMAGE_MD_RE.match(line)
         if img_m:
@@ -248,7 +321,8 @@ def parse_article_for_baijiahao(
         if heading_m:
             _flush_list()
             _flush_quote()
-            html_parts.append(f"<h2>{_format_inline_md(heading_m.group(2).strip())}</h2>")
+            level = min(4, max(2, len(heading_m.group(1))))
+            html_parts.append(f"<h{level}>{_format_inline_md(heading_m.group(2).strip())}</h{level}>")
             continue
 
         if line.startswith(">"):
@@ -259,9 +333,15 @@ def parse_article_for_baijiahao(
             continue
 
         _flush_quote()
-        list_m = re.match(r"^[-*]\s+(.+)$", line)
-        if list_m:
-            list_items.append(f"<li>{_format_inline_md(list_m.group(1).strip())}</li>")
+        ul_m = ul_re.match(line)
+        ol_m = ol_re.match(line)
+        if ul_m or ol_m:
+            target_tag = "ul" if ul_m else "ol"
+            if list_tag and list_tag != target_tag:
+                _flush_list()
+            list_tag = target_tag
+            item_text = (ul_m or ol_m).group(1).strip()  # type: ignore[union-attr]
+            list_items.append(f"<li>{_format_inline_md(item_text)}</li>")
             continue
 
         _flush_list()
