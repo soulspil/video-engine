@@ -258,6 +258,10 @@ class _ArticleHTMLParser(HTMLParser):
         self._style_stack: list[str] = []
         self._img_in_block: dict[str, Any] | None = None
         self.allow_body_fallback = False
+        self._tags_depth = 0
+        self._tag_items: list[str] = []
+        self._in_tag_item = False
+        self._tag_item_parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         ad = {k: (v or "") for k, v in attrs}
@@ -290,6 +294,22 @@ class _ArticleHTMLParser(HTMLParser):
 
         if self.skip_depth or tag in self.SKIP:
             self.skip_depth += 1
+            return
+
+        classes = set((ad.get("class") or "").split())
+        if tag == "div" and "tags" in classes:
+            self._flush_block()
+            self._tags_depth = 1
+            self._tag_items = []
+            self._in_tag_item = False
+            self._tag_item_parts = []
+            return
+        if self._tags_depth:
+            if tag in ("div", "section"):
+                self._tags_depth += 1
+            if tag in ("span", "a", "li") and "tag" in classes:
+                self._in_tag_item = True
+                self._tag_item_parts = []
             return
 
         if tag in ("strong", "b"):
@@ -326,6 +346,25 @@ class _ArticleHTMLParser(HTMLParser):
             self.skip_depth -= 1
             return
 
+        if self._tags_depth:
+            if self._in_tag_item and tag in ("span", "a", "li"):
+                text = html_lib.unescape("".join(self._tag_item_parts)).strip()
+                if text:
+                    self._tag_items.append(text)
+                self._in_tag_item = False
+                self._tag_item_parts = []
+            if tag in ("div", "section"):
+                self._tags_depth -= 1
+                if self._tags_depth <= 0:
+                    self._flush_tag_line()
+                    self._tags_depth = 0
+                    # Opening <div class="tags"> incremented scope_depth.
+                    self.scope_depth -= 1
+                    if self.scope_depth <= 0:
+                        self._flush_block()
+                        self.in_scope = False
+            return
+
         if tag in ("strong", "b", "em", "i"):
             if self._style_stack:
                 self._style_stack.pop()
@@ -348,6 +387,10 @@ class _ArticleHTMLParser(HTMLParser):
                 self.in_scope = False
 
     def handle_data(self, data: str) -> None:
+        if self._tags_depth and self._in_tag_item:
+            if data:
+                self._tag_item_parts.append(data)
+            return
         if not self.in_scope or self.skip_depth or self._block_tag is None:
             return
         if not data:
@@ -456,6 +499,24 @@ class _ArticleHTMLParser(HTMLParser):
             tags = _hashtag_spans(text)
             if tags:
                 block["hashtags"] = tags
+        self.raw_blocks.append(block)
+
+    def _flush_tag_line(self) -> None:
+        text = " ".join(self._tag_items).strip()
+        self._tag_items = []
+        self._in_tag_item = False
+        self._tag_item_parts = []
+        if not text or is_douyin_short_title(text):
+            return
+        block: dict[str, Any] = {
+            "kind": "text",
+            "type": "unstyled",
+            "text": text,
+            "styles": [],
+        }
+        tags = _hashtag_spans(text)
+        if tags:
+            block["hashtags"] = tags
         self.raw_blocks.append(block)
 
 

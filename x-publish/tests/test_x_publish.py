@@ -301,6 +301,40 @@ class ContentStateTests(unittest.TestCase):
             cs = build_content_state(doc, placeholder=True)
             self.assertEqual(len(cs["entities"]), 8)
 
+    def test_html_trailing_tag_spans_kept(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            html = root / "article.html"
+            html.write_text(
+                "<!DOCTYPE html><html><body>"
+                "<article>"
+                '<header><span class="tag">AI 操控实测</span>'
+                "<h1>标签要带上</h1></header>"
+                "<p>正文一段。</p>"
+                '<div class="tags" aria-label="文章标签">'
+                '<span class="tag">#ChatGPT Skydive</span>'
+                '<span class="tag">#OpenAI</span>'
+                '<span class="tag">#效率工具</span>'
+                "</div>"
+                "</article></body></html>",
+                encoding="utf-8",
+            )
+            doc = parse_article_document(html)
+            texts = [b.get("text", "") for b in doc.raw_blocks if b.get("kind") == "text"]
+            joined = "\n".join(texts)
+            self.assertIn("正文一段。", joined)
+            self.assertNotIn("AI 操控实测", joined)
+            self.assertEqual(texts[-1], "#ChatGPT Skydive #OpenAI #效率工具")
+            self.assertTrue(doc.raw_blocks[-1].get("hashtags"))
+            cs = build_content_state(doc, placeholder=True)
+            hash_blocks = [
+                b for b in cs["blocks"] if b.get("data", {}).get("hashtags")
+            ]
+            self.assertTrue(hash_blocks)
+            texts_h = {h["text"] for h in hash_blocks[-1]["data"]["hashtags"]}
+            self.assertIn("OpenAI", texts_h)
+            self.assertIn("效率工具", texts_h)
+
     def test_resolve_prefers_md_over_html(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
