@@ -70,6 +70,7 @@ import {
   type SettingsSpecCardProps,
 } from "./components/SettingsSpecCard";
 import {
+  BrollBackdrop,
   DynamicIntroLayer,
   ImageBankBackdrop,
   resolveStaticBankSrc,
@@ -186,6 +187,11 @@ export type StoryboardScene = {
   transitionDurationInFrames?: number;
   mood?: AmbientMood | string;
   asset?: StoryboardAsset;
+  background?: {
+    type?: string;
+    path?: string;
+    scrimOpacity?: number;
+  };
   subtitles?: StoryboardSubtitleItem[];
   audio?: StoryboardSceneAudio | null;
   sfxTriggersMs?: StoryboardSfxTrigger[];
@@ -1500,24 +1506,51 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
         getSceneComponent(scene) === "CompareSplit" ? compareCounter++ : 0;
       const tplName = getSceneComponent(scene);
       const scenePropsObj = getSceneProps(scene);
-      const rawSceneBgImage =
+      const allowSceneBackdrop =
         tplName !== "VisualMetaphor" &&
         tplName !== "DocZoomFocus" &&
-        tplName !== "EvidenceCard"
-          ? scene.asset?.type === "image_bank"
-            ? scene.asset.path ?? scene.asset.imagePath
-            : typeof scene.asset?.imagePath === "string"
-              ? scene.asset.imagePath
-              : typeof scenePropsObj.imageBankPath === "string"
-                ? scenePropsObj.imageBankPath
-                : typeof scenePropsObj.bgImagePath === "string"
-                  ? scenePropsObj.bgImagePath
+        (tplName !== "EvidenceCard" || !scenePropsObj.imagePath);
+      const rawSceneBgBroll = allowSceneBackdrop
+        ? scene.asset?.type === "broll_video" ||
+          scene.asset?.type === "broll_bank"
+          ? scene.asset.path ?? scene.asset.brollPath
+          : typeof scene.asset?.brollPath === "string"
+            ? scene.asset.brollPath
+            : scene.background?.type === "video" &&
+                typeof scene.background.path === "string"
+              ? scene.background.path
+              : undefined
+        : undefined;
+      const sceneBgBrollSrc =
+        rawSceneBgBroll && /\.(?:mp4|webm|mov)$/i.test(rawSceneBgBroll.trim())
+          ? resolveStaticBankSrc(rawSceneBgBroll)
+          : null;
+      const rawSceneBgImage = allowSceneBackdrop
+        ? scene.asset?.type === "image_bank"
+          ? scene.asset.path ?? scene.asset.imagePath
+          : typeof scene.asset?.imagePath === "string"
+            ? scene.asset.imagePath
+            : typeof scenePropsObj.imageBankPath === "string"
+              ? scenePropsObj.imageBankPath
+              : typeof scenePropsObj.bgImagePath === "string"
+                ? scenePropsObj.bgImagePath
+                : scene.background?.type === "image" &&
+                    typeof scene.background.path === "string"
+                  ? scene.background.path
                   : undefined
-          : undefined;
+        : undefined;
       const sceneBgImageSrc =
         rawSceneBgImage && /\.(?:png|jpe?g|webp)$/i.test(rawSceneBgImage.trim())
           ? resolveStaticBankSrc(rawSceneBgImage)
           : null;
+      const rawBgScrim = scene.background?.scrimOpacity;
+      const customBgScrim =
+        typeof rawBgScrim === "number" &&
+        Number.isFinite(rawBgScrim) &&
+        rawBgScrim >= 0 &&
+        rawBgScrim <= 1
+          ? rawBgScrim
+          : undefined;
 
       return {
         id: sceneId,
@@ -1537,11 +1570,16 @@ export const MainVideo: React.FC<MainVideoProps> = (props) => {
             ) : null}
 
             <SceneCameraMicroPush durationInFrames={seqDurationInFrames}>
-              {sceneBgImageSrc ? (
+              {sceneBgBrollSrc ? (
+                <BrollBackdrop
+                  src={sceneBgBrollSrc}
+                  scrimOpacity={customBgScrim ?? 0.55}
+                />
+              ) : sceneBgImageSrc ? (
                 <ImageBankBackdrop
                   src={sceneBgImageSrc}
                   totalFrames={seqDurationInFrames}
-                  scrimOpacity={0.24}
+                  scrimOpacity={customBgScrim ?? 0.24}
                   panDirection={index % 2 === 0 ? 1 : -1}
                 />
               ) : null}
