@@ -200,7 +200,11 @@ def parse_article_for_baijiahao(
 
     def _flush_quote() -> None:
         if quote_lines:
-            html_parts.append("<blockquote>" + "".join(f"<p>{q}</p>" for q in quote_lines) + "</blockquote>")
+            html_parts.append(
+                '<blockquote class="bjh-blockquote">'
+                + "".join(f"<p>{q}</p>" for q in quote_lines)
+                + "</blockquote>"
+            )
             quote_lines.clear()
 
     def _flush_table() -> None:
@@ -234,7 +238,7 @@ def parse_article_for_baijiahao(
         if fence_lines:
             body_html = "".join(f"<p>{html.escape(ln)}</p>" for ln in fence_lines if ln.strip())
             if body_html:
-                html_parts.append(f"<blockquote>{body_html}</blockquote>")
+                html_parts.append(f'<blockquote class="bjh-blockquote">{body_html}</blockquote>')
             fence_lines.clear()
         in_fence = False
         fence_char = ""
