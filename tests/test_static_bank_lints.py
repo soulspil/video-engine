@@ -51,8 +51,9 @@ def _make_base_storyboard() -> dict:
             {
                 "sceneId": "scene_02",
                 "chapter": "原理",
+                "zone1Title": "拆成词块去预测",
                 "visualTemplate": "VisualMetaphor",
-                "narration": "它只把整句话拆成词块去预测。",
+                "narration": "它只把整句话，拆成词块去预测。",
                 "visualDirection": "Beat 1 动态底图切入，Beat 2 词块拆解浮现。",
                 "onScreenText": ["按词块预测"],
                 "asset": {
@@ -77,6 +78,7 @@ def _make_base_storyboard() -> dict:
             {
                 "sceneId": "scene_03",
                 "chapter": "原理",
+                "zone1Title": "代码计数一次就准",
                 "visualTemplate": "CompareSplit",
                 "narration": "用代码工具计数一次就能准。",
                 "visualDirection": "Beat 1 左侧误区卡片入场，Beat 2 右侧方案胜出。",
@@ -101,6 +103,7 @@ def _make_base_storyboard() -> dict:
             {
                 "sceneId": "scene_04",
                 "chapter": "避坑",
+                "zone1Title": "算力校验稳妥兜底",
                 "visualTemplate": "VisualMetaphor",
                 "narration": "加个算力芯片校验就稳了。",
                 "visualDirection": "Beat 1 背景脉动流转，Beat 2 3D 芯片图标悬浮点亮。",
@@ -184,7 +187,7 @@ class TestStaticBankLints(unittest.TestCase):
         data["scenes"][1]["asset"] = {
             "required": True,
             "type": "image_bank",
-            "path": "assets/static_bank/image_bank/vimg_10_token_blocks.png",
+            "path": "assets/static_bank/image_bank/vimg_09_context_window.png",
         }
         data["scenes"][2]["asset"] = {
             "required": True,
@@ -210,19 +213,20 @@ class TestStaticBankLints(unittest.TestCase):
         linter.validate(data)
         error_paths = {e["path"] for e in linter.errors}
         self.assertIn("$.videoConfig.introBgVideo", error_paths)
-        self.assertIn("$.scenes[0].asset", error_paths)
+        # S01 HookImpact now explicitly permits image_bank full-bleed backdrop
+        self.assertNotIn("$.scenes[0].asset", error_paths)
 
     def test_image_bank_duplicate_and_invalid_paths_rejected(self) -> None:
         data = _make_base_storyboard()
         data["scenes"][1]["asset"] = {
             "required": True,
             "type": "image_bank",
-            "path": "assets/static_bank/image_bank/vimg_10_token_blocks.png",
+            "path": "assets/static_bank/image_bank/vimg_09_context_window.png",
         }
         data["scenes"][3]["asset"] = {
             "required": True,
             "type": "image_bank",
-            "path": "assets/static_bank/image_bank/vimg_10_token_blocks.png",
+            "path": "assets/static_bank/image_bank/vimg_09_context_window.png",
         }
         linter = storyboard_lint.Linter(allowed_templates=storyboard_lint.DEFAULT_TEMPLATES)
         linter.validate(data)

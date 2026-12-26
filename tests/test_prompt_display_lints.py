@@ -76,18 +76,20 @@ class TestPromptDisplayExclusion(unittest.TestCase):
             "videoConfig": {
                 "width": 1080,
                 "height": 1920,
-                "subtitleBottomOffset": 390,
-                "platformPreset": "bilingual",
+                "subtitleBottomOffset": 310,
+                "platformPreset": "zh-only",
             },
             "audioConfig": {"bgmVolume": 0.1},
             "scenes": [
                 {
                     "sceneId": "scene_01",
+                    "chapter": "痛点",
+                    "zone1Title": "写周报总像空话",
                     "visualTemplate": "HookImpact",
                     "narration": "让 AI 写周报总像太空话。",
                     "visualDirection": "Beat 1 大字砸入，Beat 2 红线划掉空话。",
                     "onScreenText": ["AI 周报像空话"],
-                    "pauseAfterMs": 400,
+                    "pauseAfterMs": 300,
                     "sfxCues": [{"sound": "low_thud", "trigger": "scene_start"}],
                     "subtitles": [
                         {
@@ -99,8 +101,10 @@ class TestPromptDisplayExclusion(unittest.TestCase):
                 },
                 {
                     "sceneId": "scene_02",
+                    "chapter": "解法",
+                    "zone1Title": "直接照抄画面约束",
                     "visualTemplate": "ActionCard",
-                    "narration": "直接抄屏幕上这段提示词约束。",
+                    "narration": "直接抄屏幕上，这段提示词约束。",
                     "visualDirection": "Beat 1 卡片入场，Beat 2 提示词框高亮展示。",
                     "onScreenText": ["直接抄这段提示词"],
                     "templateProps": {
@@ -108,23 +112,30 @@ class TestPromptDisplayExclusion(unittest.TestCase):
                         "promptLabel": "画面提示词 · 直接照抄",
                         "promptText": "请先列出本周完成的 3 件具体事项，每件只写“动作 + 结果数据”，禁止空话形容词。",
                     },
-                    "pauseAfterMs": 400,
+                    "pauseAfterMs": 300,
                     "sfxCues": [{"sound": "pop", "trigger": "scene_start"}],
                     "subtitles": [
                         {
                             "zh": "直接抄屏幕上这段提示词约束",
                             "en": "Copy the prompt shown on screen",
-                            "highlights": ["提示词约束"],
+                            "highlights": ["提示词"],
                         }
                     ],
                 },
                 {
                     "sceneId": "scene_03",
-                    "visualTemplate": "CompareSplit",
+                    "chapter": "对比",
+                    "zone1Title": "用AI最头疼写啥",
+                    "visualTemplate": "ChatDemo",
+                    "asset": {
+                        "required": True,
+                        "type": "image_bank",
+                        "path": "assets/static_bank/image_bank/vimg_09_context_window.png",
+                    },
                     "narration": "你平时用 AI 最头疼写啥？",
                     "visualDirection": "Beat 1 左右对照，Beat 2 高亮互动钩子。",
                     "onScreenText": ["你最头疼写啥"],
-                    "pauseAfterMs": 400,
+                    "pauseAfterMs": 300,
                     "sfxCues": [{"sound": "ding", "trigger": "scene_start"}],
                     "subtitles": [
                         {
@@ -136,17 +147,20 @@ class TestPromptDisplayExclusion(unittest.TestCase):
                 },
                 {
                     "sceneId": "scene_04",
-                    "visualTemplate": "VisualMetaphor",
-                    "narration": "学会这套提示词写法就够了。",
-                    "visualDirection": "Beat 1 流程卡片展开，Beat 2 高亮关键词收束。",
+                    "chapter": "收尾",
+                    "zone1Title": "固定结构一步到位",
+                    "visualTemplate": "HeroMetric",
+                    "narration": "学会这套，提示词写法就够了。",
+                    "visualDirection": "Beat 1 指标卡片展开，Beat 2 高亮关键词收束。",
                     "onScreenText": ["提示词写法"],
-                    "pauseAfterMs": 400,
+                    "templateProps": {"value": 3, "unit": "行", "label": "核心约束句"},
+                    "pauseAfterMs": 360,
                     "sfxCues": [{"sound": "click", "trigger": "scene_start"}],
                     "subtitles": [
                         {
                             "zh": "学会这套提示词写法就够了",
                             "en": "Master this prompt structure once",
-                            "highlights": ["提示词写法"],
+                            "highlights": ["提示词"],
                         }
                     ],
                 },

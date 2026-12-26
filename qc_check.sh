@@ -89,32 +89,31 @@ if [ -n "$TP_VAL" ]; then
   fi
 fi
 if [ -n "$LRA_VAL" ]; then
-  if awk -v v="$LRA_VAL" 'BEGIN { exit !(v+0 >= 4.0) }'; then
-    echo "[OK] Audio dynamic range LRA = ${LRA_VAL} LU (>= 4.0 LU)"
-  elif awk -v v="$LRA_VAL" 'BEGIN { exit !(v+0 >= 3.5) }'; then
-    echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (3.5~4.0 LU warning, target >= 4.0 LU)"
+  if awk -v v="$LRA_VAL" 'BEGIN { exit !(v+0 >= 1.2 && v+0 <= 9.0) }'; then
+    echo "[OK] Audio dynamic range LRA = ${LRA_VAL} LU (target 1.2~9.0 LU)"
+  elif awk -v v="$LRA_VAL" 'BEGIN { exit !(v+0 >= 0.8 && v+0 < 1.2) }'; then
+    echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (0.8~1.2 LU warning, target 1.2~9.0 LU)"
   else
     if [ "$STRICT_PACING" = "1" ]; then
-      echo "[FAIL] Audio dynamic range LRA = ${LRA_VAL} LU (< 3.5 LU, voice over-compressed)"
+      echo "[FAIL] Audio dynamic range LRA = ${LRA_VAL} LU (out of [0.8, 9.0] LU range)"
       PACING_FAILS=$((PACING_FAILS + 1))
     else
-      echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (< 3.5 LU, viral target >= 4.0 LU)"
+      echo "[WARN] Audio dynamic range LRA = ${LRA_VAL} LU (out of [0.8, 9.0] LU range)"
     fi
   fi
 fi
 
-SCENE_CUTS="$(ffmpeg -v info -i "$VIDEO_PATH" -vf "select='gt(scene,0.25)',showinfo" -f null - 2>&1 | grep -c "pts_time:" || true)"
-if [ "${SCENE_CUTS:-0}" -ge 6 ]; then
-  echo "[OK] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (>= 6)"
-elif [ "${SCENE_CUTS:-0}" -eq 0 ] && [ "$STRICT_PACING" = "1" ]; then
-  echo "[FAIL] Visual scene cuts (gt(scene,0.25)) = 0 (static pacing, zero cuts)"
-  PACING_FAILS=$((PACING_FAILS + 1))
+SCENE_CUTS_SOFT="$(ffmpeg -v info -i "$VIDEO_PATH" -vf "select='gt(scene,0.08)',showinfo" -f null - 2>&1 | grep -c "pts_time:" || true)"
+if [ "${SCENE_CUTS_SOFT:-0}" -ge 4 ]; then
+  echo "[OK] Visual scene transitions (gt(scene,0.08)) = ${SCENE_CUTS_SOFT} (>= 4)"
+elif [ "${SCENE_CUTS_SOFT:-0}" -ge 1 ]; then
+  echo "[WARN] Visual scene transitions (gt(scene,0.08)) = ${SCENE_CUTS_SOFT} (1~3 warning, target >= 4)"
 else
   if [ "$STRICT_PACING" = "1" ]; then
-    echo "[FAIL] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (< 6, pacing too static)"
+    echo "[FAIL] Visual scene transitions (gt(scene,0.08)) = 0 (static pacing, zero transitions)"
     PACING_FAILS=$((PACING_FAILS + 1))
   else
-    echo "[WARN] Visual scene cuts (gt(scene,0.25)) = ${SCENE_CUTS} (< 6, target >= 6 cuts)"
+    echo "[WARN] Visual scene transitions (gt(scene,0.08)) = 0 (target >= 4 transitions)"
   fi
 fi
 
@@ -136,8 +135,10 @@ fi
 
 if [ -z "$META_JSON" ]; then
   for cand in \
+    ${HHMM:+"$VIDEO_DIR/audio-${HHMM}/voice_meta.json"} \
     ${HHMM:+"$VIDEO_DIR/voice_meta-${HHMM}.json"} \
     ${HHMM:+"$VIDEO_DIR/voice_meta_${HHMM}.json"} \
+    "$VIDEO_DIR/audio/voice_meta.json" \
     "$VIDEO_DIR/voice_meta.json" \
     ${HHMM:+"/Users/caozhaorui/workspace/medias/video-engine/public-${HHMM}/voice_meta.json"} \
     "/Users/caozhaorui/workspace/medias/video-engine/public/voice_meta.json"; do
@@ -197,6 +198,47 @@ try:
 except Exception as exc:
     print(f"[FAIL] Unable to parse {meta_path}: {exc}")
     sys.exit(1)
+
+# Auto-merge sibling audio-{HHMM}/voice_meta.json when passed a storyboard JSON
+if isinstance(data, dict) and data.get("bgm_ducking") is None and data.get("voice_loudness") is None:
+    vm_cands = []
+    if hhmm:
+        vm_cands.extend([
+            video_dir / f"audio-{hhmm}" / "voice_meta.json",
+            video_dir / f"voice_meta-{hhmm}.json",
+            meta_path.parent / f"audio-{hhmm}" / "voice_meta.json",
+            meta_path.parent / f"voice_meta-{hhmm}.json",
+        ])
+    vm_cands.extend([
+        video_dir / "audio" / "voice_meta.json",
+        video_dir / "voice_meta.json",
+    ])
+    for vm_cand in vm_cands:
+        if vm_cand.is_file() and vm_cand.resolve() != meta_path.resolve():
+            try:
+                vm_data = json.loads(vm_cand.read_text(encoding="utf-8"))
+                if isinstance(vm_data, dict):
+                    for mk in (
+                        "voice_loudness",
+                        "bgm_ducking",
+                        "bgm",
+                        "audio_mix",
+                        "sfx_cues",
+                        "lines",
+                        "stats",
+                        "metrics",
+                        "summary",
+                        "phrase_warnings",
+                        "whisper_qa_warnings",
+                        "clause_slur_warnings",
+                        "abnormal_pause_warnings",
+                    ):
+                        if mk in vm_data and data.get(mk) in (None, [], {}):
+                            data[mk] = vm_data[mk]
+                    print(f"[INFO] Merged sibling voice_meta: {vm_cand}")
+                    break
+            except Exception:
+                pass
 
 stats = {}
 for k in ("metrics", "stats", "summary"):

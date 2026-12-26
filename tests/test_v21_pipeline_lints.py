@@ -24,7 +24,7 @@ def _make_v21_storyboard() -> dict:
             "width": 1080,
             "height": 1920,
             "fps": 30,
-            "introMs": 500,
+            "introMs": 0,
             "introBgVideo": "assets/static_bank/intro_bg/intro_obsidian_beam.mp4",
             "subtitleBottomOffset": 310,
             "platformPreset": "zh-only",
@@ -57,6 +57,7 @@ def _make_v21_storyboard() -> dict:
             {
                 "sceneId": "s2",
                 "chapter": "原理",
+                "zone1Title": "只会高频凑数",
                 "visualTemplate": "EvidenceCard",
                 "narration": "它没有骰子，只会高频凑数。",
                 "visualDirection": "Beat 1 展示对比样本，Beat 2 荧光笔扫过并红框脉冲。",
@@ -80,6 +81,7 @@ def _make_v21_storyboard() -> dict:
             {
                 "sceneId": "s3",
                 "chapter": "解法",
+                "zone1Title": "直接调用安全库",
                 "visualTemplate": "DiagramFlow",
                 "asset": {
                     "required": True,

@@ -111,29 +111,29 @@ def _make_minimal_storyboard(narration: str, zh_sub: str, highlights: list[str],
 
 class TestTtsPhrasingAndHighlights(unittest.TestCase):
     def test_script_lint_flags_long_unpunctuated_clauses_and_clears_with_comma(self) -> None:
-        bad_clauses = script_lint.find_long_unpunctuated_clauses("租房合同原件发AI，签完才发现退租扣光押金。")
-        self.assertEqual(len(bad_clauses), 2)
-        self.assertEqual(bad_clauses[0], ("warn", 9, "租房合同原件发AI"))
-        self.assertEqual(bad_clauses[1], ("warn", 11, "签完才发现退租扣光押金"))
+        # Active rule: only >12 consecutive CJK chars without punctuation triggers an error
+        ok_short = script_lint.find_long_unpunctuated_clauses("租房合同原件发AI，签完才发现退租扣光押金。")
+        self.assertEqual(ok_short, [])
 
         err_clauses = script_lint.find_long_unpunctuated_clauses("签完才发现退租直接扣光全部押金。")
+        self.assertEqual(len(err_clauses), 1)
         self.assertEqual(err_clauses[0][0], "error")
+        self.assertGreater(err_clauses[0][1], 12)
 
         good_clauses = script_lint.find_long_unpunctuated_clauses("租房合同原件，发给AI，签完才发现，退租扣光押金。")
         self.assertEqual(good_clauses, [])
 
     def test_storyboard_lint_rejects_glued_highlights_and_long_narration_clauses(self) -> None:
         sb_bad = _make_minimal_storyboard(
-            narration="租房合同原件发AI，它看两眼就夸规范。",
+            narration="租房合同原件直接发给大模型它看两眼就夸规范。",
             zh_sub="租房合同原件发AI",
             highlights=["原件发AI"],
         )
         linter = storyboard_lint.Linter(allowed_templates=storyboard_lint.DEFAULT_TEMPLATES)
         linter.validate(sb_bad)
         err_msgs = [e["message"] for e in linter.errors]
-        warn_msgs = [w["message"] for w in linter.warnings]
         self.assertTrue(any("中英文跨词粘连" in m for m in err_msgs), msg=err_msgs)
-        self.assertTrue(any("无标点停顿" in m for m in warn_msgs), msg=warn_msgs)
+        self.assertTrue(any("无标点停顿" in m for m in err_msgs), msg=err_msgs)
 
         sb_4zh = _make_minimal_storyboard(
             narration="签完才发现，退租扣光押金。",
@@ -150,13 +150,19 @@ class TestTtsPhrasingAndHighlights(unittest.TestCase):
             zh_sub="租房合同原件直接发AI",
             highlights=["原件"],
         )
+        sb_good["scenes"][1]["asset"] = {
+            "required": True,
+            "type": "image_bank",
+            "path": "assets/static_bank/image_bank/vimg_09_context_window.png",
+        }
         linter_ok = storyboard_lint.Linter(allowed_templates=storyboard_lint.DEFAULT_TEMPLATES)
         linter_ok.validate(sb_good)
         self.assertEqual(linter_ok.errors, [], msg=linter_ok.errors)
         self.assertFalse(any("无标点停顿" in w["message"] or "跨词粘连" in w["message"] for w in linter_ok.warnings))
 
     def test_audio_engine_phrase_integrity_and_whisper_backcheck(self) -> None:
-        issues_bad = audio_engine.check_tts_phrase_integrity("租房合同原件发AI，它看两眼就夸规范。")
+        # Active check_tts_phrase_integrity threshold: >=16 syllables per unpunctuated clause
+        issues_bad = audio_engine.check_tts_phrase_integrity("租房合同原件直接发给人工智能审查，它看两眼就夸规范。")
         self.assertTrue(any("无标点长意群" in x for x in issues_bad), msg=issues_bad)
         issues_ok = audio_engine.check_tts_phrase_integrity("租房合同原件，直接发AI，它看两眼就夸规范。")
         self.assertEqual(issues_ok, [])
@@ -285,6 +291,64 @@ class TestTtsPhrasingAndHighlights(unittest.TestCase):
             any(w["punct"] == "，" and w["aligned_gap_ms"] < 75.0 for w in slur_warns),
             msg=slur_warns,
         )
+
+    def test_abnormal_pause_acoustic_valley_filters_false_phonetic_stretch(self) -> None:
+        import math
+        import struct
+        import wave
+
+        bounds = [
+            {"text": "贴", "offset_ms": 0.0, "duration_ms": 200.0},
+            {"text": "进", "offset_ms": 200.0, "duration_ms": 200.0},
+            {"text": "WPS", "offset_ms": 750.0, "duration_ms": 400.0},
+            {"text": "文", "offset_ms": 1150.0, "duration_ms": 200.0},
+            {"text": "字", "offset_ms": 1350.0, "duration_ms": 200.0},
+        ]
+        display = "贴进WPS文字。"
+        sr = 16000
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1) Continuous tone -> 0ms quiet valley -> suppresses false alignment-stretch pause warning
+            cont_wav = Path(tmpdir) / "continuous.wav"
+            with wave.open(str(cont_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                frames = [int(8000 * math.sin(2 * math.pi * 440 * i / sr)) for i in range(int(sr * 1.6))]
+                wf.writeframes(struct.pack("<" + "h" * len(frames), *frames))
+
+            warns_cont = audio_engine._detect_abnormal_char_pauses(
+                scene_id="S07",
+                boundaries=bounds,
+                display_text=display,
+                alignment_backend="stable-ts+mlx_whisper",
+                vad_wav=cont_wav,
+            )
+            self.assertEqual(warns_cont, [])
+
+            # 2) True 350ms silence gap between 400ms and 750ms -> still flagged with acoustic_valley_ms
+            gap_wav = Path(tmpdir) / "with_gap.wav"
+            with wave.open(str(gap_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(sr)
+                frames = []
+                for i in range(int(sr * 1.6)):
+                    t_ms = i * 1000.0 / sr
+                    if 400.0 <= t_ms < 750.0:
+                        frames.append(0)
+                    else:
+                        frames.append(int(8000 * math.sin(2 * math.pi * 440 * i / sr)))
+                wf.writeframes(struct.pack("<" + "h" * len(frames), *frames))
+
+            warns_gap = audio_engine._detect_abnormal_char_pauses(
+                scene_id="S07",
+                boundaries=bounds,
+                display_text=display,
+                alignment_backend="stable-ts+mlx_whisper",
+                vad_wav=gap_wav,
+            )
+            self.assertEqual(len(warns_gap), 1)
+            self.assertGreaterEqual(warns_gap[0]["acoustic_valley_ms"], 300.0)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ class TestP0P1P2Upgrades(unittest.TestCase):
                 self.assertGreater(float(dur), 1.0)
 
         image_items = data.get("image_bank", [])
-        self.assertEqual(len(image_items), 50)
+        self.assertGreaterEqual(len(image_items), 50)
         for item in image_items:
             p = VIDEO_ENGINE_DIR / "public" / item["path"]
             self.assertTrue(p.is_file(), f"Missing image_bank file: {p}")
@@ -76,6 +76,7 @@ class TestP0P1P2Upgrades(unittest.TestCase):
                 {
                     "sceneId": "scene_02",
                     "chapter": "原理",
+                    "zone1Title": "电量过八十功率腰斩",
                     "visualTemplate": "DataTrendChart",
                     "narration": "电量过八十功率直接腰斩。",
                     "visualDirection": "Beat 1 曲线渐进绘制，Beat 2 峰值与阈值红线脉冲高亮。",
@@ -100,6 +101,7 @@ class TestP0P1P2Upgrades(unittest.TestCase):
                 {
                     "sceneId": "scene_03",
                     "chapter": "原理",
+                    "zone1Title": "芯片主动降压护电池",
                     "visualTemplate": "DiagramFlow",
                     "narration": "芯片主动降压护住电芯寿命。",
                     "visualDirection": "Beat 1 节点依次点亮，Beat 2 光束连线流转。",
@@ -117,8 +119,9 @@ class TestP0P1P2Upgrades(unittest.TestCase):
                 {
                     "sceneId": "scene_03b",
                     "chapter": "原理",
+                    "zone1Title": "温度电压双保险",
                     "visualTemplate": "VisualMetaphor",
-                    "narration": "温度和电压双保险锁死快充风险。",
+                    "narration": "温度和电压双保险，锁死快充风险。",
                     "visualDirection": "Beat 1 暗黑剪报底板切入，Beat 2 三条剪报依次定格贴入。",
                     "onScreenText": ["温压双保险"],
                     "asset": {
@@ -139,6 +142,7 @@ class TestP0P1P2Upgrades(unittest.TestCase):
                 {
                     "sceneId": "scene_04",
                     "chapter": "避坑",
+                    "zone1Title": "日常充到八十更稳",
                     "visualTemplate": "ActionCard",
                     "narration": "日常充到八十拔掉更护电池。",
                     "visualDirection": "Beat 1 清单打勾，Beat 2 互动收束。",

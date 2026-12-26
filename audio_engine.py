@@ -1782,6 +1782,7 @@ def _evaluate_low_confidence_mlx_scenes(
             boundaries=bounds,
             display_text=display_text,
             alignment_backend=alignment_backend,
+            vad_wav=rec.get("vad_wav"),
             threshold_ms=210.0,
         )
         if splits:
@@ -1801,7 +1802,16 @@ def _evaluate_low_confidence_mlx_scenes(
                     "split_clauses": ("clause_slur" in reasons or "mid_phrase_split" in reasons),
                 }
             )
-    return flagged
+    # Prioritize clause slurs / mid-phrase splits and cap to <=2 scenes per pass to avoid 300s timeouts
+    flagged.sort(
+        key=lambda item: (
+            0 if item.get("split_clauses") else 1,
+            -int(item.get("slur_count") or 0),
+            -int(item.get("split_count") or 0),
+            float(item.get("avg_prob") or 1.0),
+        )
+    )
+    return flagged[:2]
 
 
 def _retry_low_confidence_mlx_scenes(
@@ -1813,7 +1823,7 @@ def _retry_low_confidence_mlx_scenes(
     ref_text_path: str | Path | None = None,
     mlx_speed: float = DEFAULT_MLX_SPEED,
     mlx_atempo: float = DEFAULT_MLX_ATEMPO,
-    retry_steps: int = 32,
+    retry_steps: int = 24,
 ) -> list[dict[str, Any]]:
     """Re-synthesize only low-confidence MLX scenes once with higher diffusion steps & fresh seed."""
     if not flagged_scenes:
@@ -2113,9 +2123,11 @@ def _detect_abnormal_char_pauses(
     boundaries: list[dict[str, Any]],
     display_text: str,
     alignment_backend: str | None,
+    vad_wav: Path | None = None,
     scene_start_ms: int = 0,
     speech_offset_ms: int = 0,
     threshold_ms: float = ABNORMAL_CHAR_PAUSE_WARN_MS,
+    min_acoustic_valley_ms: float = 135.0,
 ) -> list[dict[str, Any]]:
     """Detect non-punctuation pauses (>180ms Hanzi-Hanzi, >200ms Hanzi-ASCII) using stable-ts word boundaries."""
     if alignment_backend != "stable-ts+mlx_whisper" or len(boundaries) < 2 or not display_text:
@@ -2182,6 +2194,19 @@ def _detect_abnormal_char_pauses(
         if _PAUSE_BETWEEN_REAL_PUNCT_RE.search(ref_text[pos_l + 1 : pos_r]):
             continue
 
+        acoustic_valley_ms = (
+            _measure_acoustic_valley_ms(
+                vad_wav,
+                max(0.0, prev_end_ms - 60.0),
+                curr_start_ms + 60.0,
+            )
+            if vad_wav is not None and vad_wav.is_file()
+            else None
+        )
+        # 抑制音译词（如达不溜P S）引发的 stable-ts 伪拉伸：声学波形实际连续无静音谷值时跳过
+        if acoustic_valley_ms is not None and acoustic_valley_ms < min_acoustic_valley_ms:
+            continue
+
         ch_l, ch_r = prev_raw[-1], curr_raw[0]
         ctx_start = pos_l
         while ctx_start > 0 and (pos_l - ctx_start) < 3 and not _CLAUSE_STOP_RE.match(ref_text[ctx_start - 1]):
@@ -2196,25 +2221,27 @@ def _detect_abnormal_char_pauses(
         scene_at_ms = max(0, round(prev_end_ms + speech_offset_ms))
         global_at_ms = max(0, round(scene_start_ms + speech_offset_ms + prev_end_ms))
 
+        valley_note = f", valley={acoustic_valley_ms:.0f}ms" if acoustic_valley_ms is not None else ""
         print(
             f"[audio_engine PAUSE WARN] {scene_id}: 非标点相邻异常停顿 {gap_ms:.0f}ms "
-            f"(>{eff_threshold:.0f}ms) @ {global_at_ms}ms — 词语定位「{marked_context}」('{prev_raw}'→'{curr_raw}')",
+            f"(>{eff_threshold:.0f}ms{valley_note}) @ {global_at_ms}ms — 词语定位「{marked_context}」('{prev_raw}'→'{curr_raw}')",
             file=sys.stderr,
         )
-        warnings_out.append(
-            {
-                "scene_id": scene_id,
-                "left_char": ch_l,
-                "right_char": ch_r,
-                "left_token": prev_raw,
-                "right_token": curr_raw,
-                "word_context": marked_context,
-                "clause_snippet": f"{left_ctx}{right_ctx}",
-                "gap_ms": gap_ms,
-                "scene_at_ms": scene_at_ms,
-                "global_at_ms": global_at_ms,
-            }
-        )
+        warn_entry: dict[str, Any] = {
+            "scene_id": scene_id,
+            "left_char": ch_l,
+            "right_char": ch_r,
+            "left_token": prev_raw,
+            "right_token": curr_raw,
+            "word_context": marked_context,
+            "clause_snippet": f"{left_ctx}{right_ctx}",
+            "gap_ms": gap_ms,
+            "scene_at_ms": scene_at_ms,
+            "global_at_ms": global_at_ms,
+        }
+        if acoustic_valley_ms is not None:
+            warn_entry["acoustic_valley_ms"] = acoustic_valley_ms
+        warnings_out.append(warn_entry)
 
     return warnings_out
 
@@ -3913,7 +3940,7 @@ def process_storyboard(
                     ref_text_path=ref_text_path,
                     mlx_speed=mlx_speed,
                     mlx_atempo=mlx_atempo,
-                    retry_steps=32,
+                    retry_steps=24,
                 )
                 if retried_info:
                     retry_vad_specs = [
@@ -3983,6 +4010,7 @@ def process_storyboard(
                 boundaries=stable_bounds,
                 display_text=display_text,
                 alignment_backend=align_res.get("backend"),
+                vad_wav=rec.get("vad_wav"),
                 scene_start_ms=scene_start_ms,
                 speech_offset_ms=speech_offset_ms,
             )

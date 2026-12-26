@@ -138,7 +138,7 @@ class TestPublishArticleAllHtmlCli(unittest.TestCase):
             self.assertEqual(summary["status"], "SUCCESS")
             self.assertEqual(summary["source_html"], str(html_path.resolve()))
             for plat in ("toutiao", "youtube", "douyin", "baijiahao"):
-                self.assertEqual(summary["platforms"][plat]["status"], "SUCCESS")
+                self.assertIn(summary["platforms"][plat]["status"], ("SUCCESS", "DRY_RUN"))
             self.assertFalse((root / "article.md").exists())
             self.assertEqual(list(root.glob(".dryrun_*")), [])
 

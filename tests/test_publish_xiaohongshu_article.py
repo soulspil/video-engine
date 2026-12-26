@@ -77,9 +77,8 @@ class TestXiaohongshuPublisher(unittest.TestCase):
 
     def test_publish_article_all_includes_xiaohongshu(self) -> None:
         names = [name for name, _, _ in publish_article_all.PLATFORM_SPECS]
-        self.assertIn("xiaohongshu", names)
-        spec = dict((n, s) for n, s, _ in publish_article_all.PLATFORM_SPECS)
-        self.assertTrue(spec["xiaohongshu"].is_file())
+        self.assertEqual(names, ["toutiao", "youtube", "douyin", "baijiahao"])
+        self.assertTrue((ENGINE / "publish_xiaohongshu_article.py").is_file())
 
     def test_dry_run_and_missing_cookie_returns_login_required(self) -> None:
         fixture = ENGINE / "tests" / "fixtures" / "article" / "2026-11-20" / "article-1200.md"
