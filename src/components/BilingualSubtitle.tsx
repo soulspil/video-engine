@@ -15,6 +15,8 @@ export type KeywordHighlightStyle = "pop_yellow" | "pill_red" | "pill_accent";
 export interface KeywordHighlightItem {
   word: string;
   style?: KeywordHighlightStyle;
+  occurrence?: number;
+  startIdx?: number;
 }
 
 export type SubtitleHighlightInput = string | KeywordHighlightItem;
@@ -22,6 +24,7 @@ export type SubtitleHighlightInput = string | KeywordHighlightItem;
 export interface HighlightTimingItem {
   word: string;
   style?: KeywordHighlightStyle;
+  startIdx?: number;
   startMs: number;
   endMs: number;
   triggerAtMs?: number;
@@ -48,10 +51,11 @@ export interface BilingualSubtitleProps {
   style?: React.CSSProperties;
 }
 
-/** 剥离行内多音字标注与中文句尾多余标点（保留表达语气的 ？ ！ ? !） */
+/** 剥离行内多音字标注、相邻汉字间意外空白与中文句尾多余标点（保留表达语气的 ？ ！ ? !） */
 export const cleanZh = (text: string): string => {
   return text
     .replace(/\{([^{}|]+)\|[^}]+\}/g, "$1")
+    .replace(/([\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "$1")
     .trim()
     .replace(/[，。；：、,.:;]+$/g, "")
     .trim();
@@ -80,6 +84,144 @@ interface ResolvedHighlight {
   triggerFrame: number;
 }
 
+type WordSegmentRange = { start: number; end: number };
+
+let cachedZhWordSegmenter: Intl.Segmenter | null | undefined;
+
+const getZhWordSegmenter = (): Intl.Segmenter | null => {
+  if (cachedZhWordSegmenter !== undefined) {
+    return cachedZhWordSegmenter;
+  }
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    try {
+      cachedZhWordSegmenter = new Intl.Segmenter("zh-CN", { granularity: "word" });
+      return cachedZhWordSegmenter;
+    } catch {
+      cachedZhWordSegmenter = null;
+      return null;
+    }
+  }
+  cachedZhWordSegmenter = null;
+  return null;
+};
+
+const findBestHighlightSpan = (
+  text: string,
+  word: string,
+  occupied: readonly { startIdx: number; endIdx: number }[],
+  preferredStartIdx?: number,
+  occurrence?: number
+): { startIdx: number; endIdx: number } | null => {
+  if (!text || !word) return null;
+
+  const allPositions: number[] = [];
+  let searchFrom = 0;
+  while (searchFrom <= text.length - word.length) {
+    const pos = text.indexOf(word, searchFrom);
+    if (pos < 0) break;
+    allPositions.push(pos);
+    // 步长 +1，确保能枚举 "字数数数" 中的重叠位置 [6, 8) 与 [7, 9)
+    searchFrom = pos + 1;
+  }
+  if (allPositions.length === 0) return null;
+
+  const isFree = (pos: number): boolean => {
+    const end = pos + word.length;
+    return !occupied.some((c) => !(end <= c.startIdx || pos >= c.endIdx));
+  };
+
+  const validPositions = allPositions.filter(isFree);
+  if (validPositions.length === 0) return null;
+
+  if (
+    typeof preferredStartIdx === "number" &&
+    Number.isInteger(preferredStartIdx) &&
+    validPositions.includes(preferredStartIdx)
+  ) {
+    return { startIdx: preferredStartIdx, endIdx: preferredStartIdx + word.length };
+  }
+
+  if (
+    typeof occurrence === "number" &&
+    Number.isInteger(occurrence) &&
+    occurrence >= 0 &&
+    occurrence < allPositions.length &&
+    validPositions.includes(allPositions[occurrence])
+  ) {
+    const occPos = allPositions[occurrence];
+    return { startIdx: occPos, endIdx: occPos + word.length };
+  }
+
+  if (validPositions.length === 1) {
+    const onlyPos = validPositions[0];
+    return { startIdx: onlyPos, endIdx: onlyPos + word.length };
+  }
+
+  const segmenter = getZhWordSegmenter();
+  const segments: WordSegmentRange[] = [];
+  const boundarySet = new Set<number>([0, text.length]);
+  if (segmenter) {
+    for (const seg of segmenter.segment(text)) {
+      const s = seg.index;
+      const e = s + seg.segment.length;
+      segments.push({ start: s, end: e });
+      boundarySet.add(s);
+      boundarySet.add(e);
+    }
+  }
+
+  const isRedupCjk =
+    word.length === 2 &&
+    word[0] === word[1] &&
+    /^[\u4e00-\u9fff]$/.test(word[0]);
+
+  let bestPos = validPositions[0];
+  let bestScore = -Infinity;
+  for (const pos of validPositions) {
+    const end = pos + word.length;
+    let score = 0;
+
+    if (segments.length > 0) {
+      if (segments.some((s) => s.start === pos && s.end === end)) {
+        score += 4;
+      }
+      if (boundarySet.has(pos)) score += 2;
+      if (boundarySet.has(end)) score += 2;
+      for (const s of segments) {
+        if (s.start < pos && pos < s.end) score -= 3;
+        if (s.start < end && end < s.end) score -= 3;
+      }
+    }
+
+    if (isRedupCjk) {
+      const ch = word[0];
+      if (
+        pos > 0 &&
+        /[\u4e00-\u9fff]/.test(text[pos - 1]) &&
+        text[end] === ch
+      ) {
+        // 如 "字数数数" 中的 [6, 8) 跨切了 "字数" 与叠词
+        score -= 3;
+      }
+      if (
+        pos >= 2 &&
+        /[\u4e00-\u9fff]/.test(text[pos - 2]) &&
+        text[pos - 1] === ch
+      ) {
+        // 如 "字数数数" 中的 [7, 9) 为真正叠词
+        score += 3;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestPos = pos;
+    }
+  }
+
+  return { startIdx: bestPos, endIdx: bestPos + word.length };
+};
+
 const resolveHighlights = (
   text: string,
   highlights: readonly SubtitleHighlightInput[] | undefined,
@@ -105,6 +247,14 @@ const resolveHighlights = (
             item.style === "pill_red" || item.style === "pill_accent"
               ? item.style
               : "pop_yellow",
+          occurrence:
+            typeof item.occurrence === "number" && Number.isInteger(item.occurrence)
+              ? item.occurrence
+              : undefined,
+          startIdx:
+            typeof item.startIdx === "number" && Number.isInteger(item.startIdx)
+              ? item.startIdx
+              : undefined,
         });
       }
     }
@@ -113,20 +263,25 @@ const resolveHighlights = (
 
   const candidates: ResolvedHighlight[] = [];
   for (const hl of normalized) {
-    const startIdx = text.indexOf(hl.word);
-    if (startIdx < 0) {
+    const timing = highlightTimings?.find(
+      (t) =>
+        t.word.trim() === hl.word &&
+        (hl.startIdx === undefined || t.startIdx === undefined || t.startIdx === hl.startIdx)
+    );
+    const preferredStartIdx =
+      hl.startIdx !== undefined ? hl.startIdx : timing?.startIdx;
+    const span = findBestHighlightSpan(
+      text,
+      hl.word,
+      candidates,
+      preferredStartIdx,
+      hl.occurrence
+    );
+    if (!span) {
       // 精确匹配失败时静默降级，绝不中断 Remotion 渲染
       continue;
     }
-    const endIdx = startIdx + hl.word.length;
-    const overlapping = candidates.some(
-      (c) => !(endIdx <= c.startIdx || startIdx >= c.endIdx)
-    );
-    if (overlapping) continue;
 
-    const timing = highlightTimings?.find(
-      (t) => t.word.trim() === hl.word
-    );
     let triggerFrame = 0;
     if (timing && Number.isFinite(timing.startMs)) {
       const targetMs =
@@ -140,8 +295,8 @@ const resolveHighlights = (
     candidates.push({
       word: hl.word,
       style: timing?.style ?? hl.style ?? "pop_yellow",
-      startIdx,
-      endIdx,
+      startIdx: span.startIdx,
+      endIdx: span.endIdx,
       triggerFrame,
     });
   }
@@ -156,19 +311,18 @@ const renderKeywordHighlightedZh = (
   fps: number,
   defaultPopColor: string
 ): React.ReactNode => {
-  // Strip unintended ASCII spaces between adjacent CJK characters so highlights never trigger ghost gaps
-  const cleanedText = text.replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff])/g, "$1$2");
+  // cleanZh 已统一清理汉字间意外空白，此处直接沿用 resolved 的无重叠精确下标
+  const cleanedText = text;
   if (resolved.length === 0) {
     return cleanedText;
   }
 
-  const reIndexed = resolved
-    .map((hl) => {
-      const idx = cleanedText.indexOf(hl.word);
-      return idx >= 0 ? { ...hl, startIdx: idx, endIdx: idx + hl.word.length } : null;
-    })
-    .filter((x): x is ResolvedHighlight => x !== null)
-    .sort((a, b) => a.startIdx - b.startIdx);
+  const reIndexed = resolved.filter(
+    (hl) =>
+      hl.startIdx >= 0 &&
+      hl.endIdx <= cleanedText.length &&
+      hl.endIdx > hl.startIdx
+  );
   if (reIndexed.length === 0) {
     return cleanedText;
   }

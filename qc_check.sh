@@ -599,6 +599,30 @@ for wq in wq_warns:
         print(f"[WARN] Whisper back-check ({sid}, sim={sim}): transcript={tr!r} (check for mid-word split or misread)")
         warns += 1
 
+slur_warns = data.get("clause_slur_warnings") or []
+for sw in slur_warns:
+    if isinstance(sw, dict):
+        sid = sw.get("scene_id", "-")
+        punct = sw.get("punct", "，")
+        ctx = f"{sw.get('left_context', '')}{punct}{sw.get('right_context', '')}"
+        ag = sw.get("aligned_gap_ms", "-")
+        vg = sw.get("acoustic_valley_ms", "-")
+        print(f"[FAIL] TTS cross-clause slur ({sid}): '{ctx}' aligned_gap={ag}ms, valley={vg}ms")
+        fails += 1
+
+pause_warns = data.get("abnormal_pause_warnings") or []
+for ap in pause_warns:
+    if isinstance(ap, dict):
+        sid = ap.get("scene_id", "-")
+        gap = float(ap.get("gap_ms") or 0.0)
+        ctx = ap.get("word_context", "")
+        if gap >= 280.0:
+            print(f"[FAIL] TTS abnormal mid-phrase pause ({sid}): '{ctx}' gap={gap:.0f}ms (>=280ms)")
+            fails += 1
+        elif gap >= 180.0:
+            print(f"[WARN] TTS mid-phrase pause ({sid}): '{ctx}' gap={gap:.0f}ms")
+            warns += 1
+
 print(f"Metadata QC Summary: {'FAIL' if fails else ('PASS_WITH_WARNINGS' if warns else 'PASS')} (fails={fails}, warns={warns})")
 
 # 5. Compact Scene Timeline Summary (for Stage 5B fast alignment without reading full 1600-line storyboard)

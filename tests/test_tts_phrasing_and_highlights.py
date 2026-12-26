@@ -198,6 +198,94 @@ class TestTtsPhrasingAndHighlights(unittest.TestCase):
             )
             self.assertIsNone(ok)
 
+    def test_highlight_disambiguation_reduplication_and_lint(self) -> None:
+        idx_with_poly = audio_engine.resolve_highlight_start_idx(
+            "它压根不按字数数数",
+            "数数",
+            raw_narration="它压根不按字数{数|shǔ|蜀}{数|shù|树}。",
+        )
+        self.assertEqual(idx_with_poly, 7)
+
+        idx_plain = audio_engine.resolve_highlight_start_idx(
+            "它压根不按字数数数",
+            "数数",
+        )
+        self.assertEqual(idx_plain, 7)
+
+        # Explicitly overridden occurrence=0 still works when caller asks for it
+        idx_occ0 = audio_engine.resolve_highlight_start_idx(
+            "它压根不按字数数数",
+            "数数",
+            occurrence=0,
+        )
+        self.assertEqual(idx_occ0, 6)
+
+        sb_ambig = _make_minimal_storyboard(
+            narration="它压根不按字数数数，这事真离谱。",
+            zh_sub="它压根不按字数数数",
+            highlights=["数数"],
+            extra_sub_zh="这事真离谱",
+        )
+        linter_ambig = storyboard_lint.Linter(allowed_templates=storyboard_lint.DEFAULT_TEMPLATES)
+        linter_ambig.validate(sb_ambig)
+        warn_msgs = [w["message"] for w in linter_ambig.warnings]
+        self.assertTrue(any("重叠或重复匹配" in m for m in warn_msgs), msg=warn_msgs)
+
+        sb_disambig = _make_minimal_storyboard(
+            narration="它压根不按字数数数，这事真离谱。",
+            zh_sub="它压根不按字数数数",
+            highlights=[{"word": "数数", "style": "pill_accent", "occurrence": 1}],
+            extra_sub_zh="这事真离谱",
+        )
+        sb_disambig["scenes"][0]["subtitles"][1]["highlights"] = ["离谱"]
+        sb_disambig["scenes"][1]["asset"] = {
+            "type": "image_bank",
+            "path": "assets/static_bank/image_bank/vimg_09_context_window.png",
+        }
+        linter_ok = storyboard_lint.Linter(allowed_templates=storyboard_lint.DEFAULT_TEMPLATES)
+        linter_ok.validate(sb_disambig)
+        self.assertEqual(linter_ok.errors, [], msg=linter_ok.errors)
+        self.assertFalse(any("重叠或重复匹配" in w["message"] for w in linter_ok.warnings))
+
+    def test_detect_mixed_cjk_ascii_pause_and_clause_slur(self) -> None:
+        bounds = [
+            {"text": "别", "offset_ms": 0.0, "duration_ms": 140.0},
+            {"text": "让", "offset_ms": 140.0, "duration_ms": 200.0},
+            {"text": "AI", "offset_ms": 340.0, "duration_ms": 320.0},
+            {"text": "重", "offset_ms": 660.0, "duration_ms": 320.0},
+            {"text": "新", "offset_ms": 980.0, "duration_ms": 220.0},
+            {"text": "数", "offset_ms": 1200.0, "duration_ms": 180.0},
+            {"text": "贴", "offset_ms": 1380.0, "duration_ms": 240.0},
+            {"text": "进", "offset_ms": 1620.0, "duration_ms": 200.0},
+            {"text": "WPS", "offset_ms": 2047.0, "duration_ms": 620.0},
+            {"text": "文", "offset_ms": 2667.0, "duration_ms": 260.0},
+            {"text": "字", "offset_ms": 2927.0, "duration_ms": 240.0},
+        ]
+        display = "别让AI重新数，贴进WPS文字。"
+        pause_warns = audio_engine._detect_abnormal_char_pauses(
+            scene_id="S07",
+            boundaries=bounds,
+            display_text=display,
+            alignment_backend="stable-ts+mlx_whisper",
+        )
+        self.assertTrue(
+            any(w["left_token"] == "进" and w["right_token"] == "WPS" and w["gap_ms"] >= 220.0 for w in pause_warns),
+            msg=pause_warns,
+        )
+
+        slur_warns = audio_engine._detect_clause_slurs(
+            scene_id="S07",
+            boundaries=bounds,
+            display_text=display,
+            alignment_backend="stable-ts+mlx_whisper",
+            vad_wav=None,
+            min_gap_ms=75.0,
+        )
+        self.assertTrue(
+            any(w["punct"] == "，" and w["aligned_gap_ms"] < 75.0 for w in slur_warns),
+            msg=slur_warns,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

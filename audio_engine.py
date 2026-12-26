@@ -185,9 +185,14 @@ _SSML_BREAK_RE = re.compile(r"<break\b[^<>]*/?>", re.IGNORECASE)
 _PAUSE_TRAIL_PUNCT_RE = re.compile(r"[，。！？；：、,.!?;:…—\-”’\"'）)\]】》/]+$")
 _PAUSE_LEAD_PUNCT_RE = re.compile(r"^[，。！？；：、,.!?;:…—\-“‘\"'（(\[【《/]+")
 _PAUSE_BETWEEN_PUNCT_RE = re.compile(r"[，。！？；：、,.!?;:…—\-“”‘’\"'（）()\[\]【】《》/\s]")
+_PAUSE_BETWEEN_REAL_PUNCT_RE = re.compile(r"[，。！？；：、,.!?;:…—\-“”‘’\"'（）()\[\]【】《》/]")
 _ZH_TAIL_RE = re.compile(r"[\u4e00-\u9fff]$")
 _ZH_HEAD_RE = re.compile(r"^[\u4e00-\u9fff]")
+_ALNUM_TAIL_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]$")
+_ALNUM_HEAD_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9]")
+_HAS_ZH_RE = re.compile(r"[\u4e00-\u9fff]")
 _CLAUSE_STOP_RE = re.compile(r"[，。！？；：、,.!?;:…\s]")
+_CLAUSE_SLUR_PUNCT_RE = re.compile(r"[，。！？；：]")
 
 
 def sanitize_tts_text(text: str) -> str:
@@ -1423,9 +1428,9 @@ def _split_zh_to_max_chars(text: str, max_chars: int = MAX_ZH_SUBTITLE_LINE_CHAR
     return out_chunks
 
 
-def _normalize_highlights_list(raw_highlights: Any) -> list[dict[str, str]]:
-    """Normalize highlights entries to [{word, style}] supporting legacy str and v2.1 dict items."""
-    normalized: list[dict[str, str]] = []
+def _normalize_highlights_list(raw_highlights: Any) -> list[dict[str, Any]]:
+    """Normalize highlights entries to [{word, style, occurrence?, startIdx?}] supporting legacy str and v2.1 dict items."""
+    normalized: list[dict[str, Any]] = []
     if not isinstance(raw_highlights, list):
         return normalized
     for item in raw_highlights:
@@ -1439,8 +1444,177 @@ def _normalize_highlights_list(raw_highlights: Any) -> list[dict[str, str]]:
             if style not in ("pop_yellow", "pill_red", "pill_accent"):
                 style = "pop_yellow"
             if w:
-                normalized.append({"word": w, "style": style})
+                entry: dict[str, Any] = {"word": w, "style": style}
+                raw_occ = item.get("occurrence")
+                if isinstance(raw_occ, int) and not isinstance(raw_occ, bool) and raw_occ >= 0:
+                    entry["occurrence"] = raw_occ
+                raw_si = item.get("startIdx")
+                if isinstance(raw_si, int) and not isinstance(raw_si, bool) and raw_si >= 0:
+                    entry["startIdx"] = raw_si
+                normalized.append(entry)
     return normalized[:2]
+
+
+def _extract_polyphone_mark_spans_in_zh(raw_narration: str, zh_text: str) -> list[tuple[int, int]]:
+    """Locate {orig|...} polyphone annotation spans projected onto zh_text (exact substring match)."""
+    if not raw_narration or "{" not in raw_narration or not zh_text:
+        return []
+    cleaned_raw = protect_tts_phrases(sanitize_tts_text(raw_narration))
+    plain_chars: list[str] = []
+    raw_spans: list[tuple[int, int]] = []
+    cursor = 0
+    last_end = 0
+    for m in POLYPHONE_MARK_RE.finditer(cleaned_raw):
+        plain = cleaned_raw[last_end : m.start()]
+        plain_chars.append(plain)
+        cursor += len(plain)
+        orig = m.group(1)
+        raw_spans.append((cursor, cursor + len(orig)))
+        plain_chars.append(orig)
+        cursor += len(orig)
+        last_end = m.end()
+    plain_chars.append(cleaned_raw[last_end:])
+    full_plain = "".join(plain_chars)
+    base = full_plain.find(zh_text)
+    if base < 0:
+        # 兼容字幕去除句中标点后的对齐映射
+        zh_norm_chars = [(i, ch) for i, ch in enumerate(zh_text) if _ALIGN_KEEP_RE.match(ch)]
+        raw_norm_chars = [(i, ch) for i, ch in enumerate(full_plain) if _ALIGN_KEEP_RE.match(ch)]
+        zh_s = "".join(ch for _, ch in zh_norm_chars)
+        raw_s = "".join(ch for _, ch in raw_norm_chars)
+        norm_base = raw_s.find(zh_s) if zh_s else -1
+        if norm_base < 0:
+            return []
+        raw_idx_to_zh: dict[int, int] = {}
+        for off in range(len(zh_s)):
+            raw_idx_to_zh[raw_norm_chars[norm_base + off][0]] = zh_norm_chars[off][0]
+        projected: list[tuple[int, int]] = []
+        for s_r, e_r in raw_spans:
+            if s_r in raw_idx_to_zh and (e_r - 1) in raw_idx_to_zh:
+                projected.append((raw_idx_to_zh[s_r], raw_idx_to_zh[e_r - 1] + 1))
+        return projected
+    base_end = base + len(zh_text)
+    return [(s_r - base, e_r - base) for s_r, e_r in raw_spans if s_r >= base and e_r <= base_end]
+
+
+def resolve_highlight_start_idx(
+    zh_text: str,
+    word: str,
+    occupied: list[tuple[int, int]] | None = None,
+    preferred_start_idx: int | None = None,
+    occurrence: int | None = None,
+    raw_narration: str = "",
+    sub_char_spans: list[tuple[int, int]] | None = None,
+    sub_expected_to_wb: list[int | None] | None = None,
+) -> int:
+    """Resolve the best word-boundary-aligned start index for a highlight substring (overlapping-safe)."""
+    if not zh_text or not word:
+        return -1
+
+    all_positions: list[int] = []
+    search_from = 0
+    while search_from <= len(zh_text) - len(word):
+        pos = zh_text.find(word, search_from)
+        if pos < 0:
+            break
+        all_positions.append(pos)
+        search_from = pos + 1
+    if not all_positions:
+        return -1
+
+    occ_list = occupied or []
+
+    def _is_free(pos: int) -> bool:
+        end = pos + len(word)
+        return not any(not (end <= s or pos >= e) for s, e in occ_list)
+
+    valid_positions = [p for p in all_positions if _is_free(p)]
+    if not valid_positions:
+        return -1
+
+    if preferred_start_idx is not None and preferred_start_idx in valid_positions:
+        return preferred_start_idx
+    if occurrence is not None and 0 <= occurrence < len(all_positions):
+        occ_pos = all_positions[occurrence]
+        if occ_pos in valid_positions:
+            return occ_pos
+    if len(valid_positions) == 1:
+        return valid_positions[0]
+
+    poly_spans = _extract_polyphone_mark_spans_in_zh(raw_narration, zh_text)
+    poly_bounds: set[int] = set()
+    for ps, pe in poly_spans:
+        poly_bounds.add(ps)
+        poly_bounds.add(pe)
+
+    def _wb_id_at(char_pos: int) -> int | None:
+        if not sub_char_spans or not sub_expected_to_wb or not (0 <= char_pos < len(sub_char_spans)):
+            return None
+        ns, ne = sub_char_spans[char_pos]
+        for ni in range(ns, min(len(sub_expected_to_wb), ne)):
+            if sub_expected_to_wb[ni] is not None:
+                return sub_expected_to_wb[ni]
+        return None
+
+    is_redup_cjk = (
+        len(word) == 2
+        and word[0] == word[1]
+        and bool(_ZH_HEAD_RE.match(word[0]))
+    )
+
+    best_pos = valid_positions[0]
+    best_score = -10**9
+    for pos in valid_positions:
+        end = pos + len(word)
+        score = 0
+
+        # 1) raw_narration 多音字标记边界信号（如 字数{数|...}{数|...}）
+        if poly_spans:
+            aligned_start = pos in poly_bounds
+            aligned_end = end in poly_bounds
+            covers_marks = any(ps >= pos and pe <= end for ps, pe in poly_spans)
+            splits_mark = any(ps < pos < pe or ps < end < pe for ps, pe in poly_spans)
+            leaves_adj_mark = any(
+                (pe == pos and any(ps2 >= pos and pe2 <= end for ps2, pe2 in poly_spans))
+                or (ps == end and any(ps2 >= pos and pe2 <= end for ps2, pe2 in poly_spans))
+                for ps, pe in poly_spans
+            )
+            if covers_marks and aligned_start and aligned_end and not leaves_adj_mark:
+                score += 8
+            elif aligned_start and aligned_end:
+                score += 4
+            if splits_mark:
+                score -= 6
+            # 恰好覆盖最后连续两个独立单字标音（典型叠字 {数}{数}）
+            if any(ps == pos and pe == pos + 1 for ps, pe in poly_spans) and any(
+                ps == pos + 1 and pe == end for ps, pe in poly_spans
+            ):
+                score += 8
+
+        # 2) stable-ts 词元边界信号
+        if sub_char_spans and sub_expected_to_wb:
+            left_cur = _wb_id_at(pos)
+            left_prev = _wb_id_at(pos - 1) if pos > 0 else None
+            right_cur = _wb_id_at(end - 1)
+            right_next = _wb_id_at(end) if end < len(zh_text) else None
+            if left_cur is not None and (left_prev is None or left_prev != left_cur):
+                score += 3
+            if right_cur is not None and (right_next is None or right_next != right_cur):
+                score += 3
+
+        # 3) 中文 X + AAA 叠字结构消歧（如 "字数数数" 优先选末尾 [7, 9)）
+        if is_redup_cjk:
+            ch = word[0]
+            if pos > 0 and _ZH_TAIL_RE.search(zh_text[pos - 1]) and end < len(zh_text) and zh_text[end] == ch:
+                score -= 5
+            if pos >= 2 and _ZH_TAIL_RE.search(zh_text[pos - 2]) and zh_text[pos - 1] == ch:
+                score += 5
+
+        if score > best_score:
+            best_score = score
+            best_pos = pos
+
+    return best_pos
 
 
 def _extract_highlight_timings(
@@ -1454,8 +1628,9 @@ def _extract_highlight_timings(
     sub_char_spans: list[tuple[int, int]] | None = None,
     sub_expected_to_wb: list[int | None] | None = None,
     wb_times_precomputed: list[tuple[float, float]] | None = None,
+    raw_narration: str = "",
 ) -> list[dict[str, Any]]:
-    """Compute word-level trigger timestamps (30ms pre-roll) for subtitle highlights within the subtitle's slice."""
+    """Compute word-level trigger timestamps (30ms pre-roll) and disambiguated startIdx for subtitle highlights."""
     items = _normalize_highlights_list(raw_highlights)
     if not items or not zh_text:
         return []
@@ -1480,15 +1655,26 @@ def _extract_highlight_timings(
         sub_to_wb = _map_stream_to_wb(sub_norm, wb_stream)
 
     results: list[dict[str, Any]] = []
+    occupied: list[tuple[int, int]] = []
     for hl in items:
         word = hl["word"]
-        idx = zh_text.find(word)
+        idx = resolve_highlight_start_idx(
+            zh_text=zh_text,
+            word=word,
+            occupied=occupied,
+            preferred_start_idx=hl.get("startIdx"),
+            occurrence=hl.get("occurrence"),
+            raw_narration=raw_narration,
+            sub_char_spans=char_spans,
+            sub_expected_to_wb=sub_to_wb,
+        )
         if idx < 0:
             # Silent degradation if highlight word does not match subtitle text
             continue
         end_char_idx = min(len(char_spans), idx + len(word))
         if end_char_idx <= idx:
             continue
+        occupied.append((idx, end_char_idx))
         norm_indices: list[int] = []
         for pos in range(idx, end_char_idx):
             ns, ne = char_spans[pos]
@@ -1505,6 +1691,7 @@ def _extract_highlight_timings(
             {
                 "word": word,
                 "style": hl["style"],
+                "startIdx": idx,
                 "startMs": w_start,
                 "endMs": w_end,
                 "triggerAtMs": max(sub_start_ms, w_start - 30),
@@ -1563,26 +1750,55 @@ def _evaluate_low_confidence_mlx_scenes(
     per_scene_boundaries: dict[int, list[dict[str, Any]]],
     min_avg_prob: float = 0.55,
     max_zero_ratio: float = 0.35,
+    alignment_backend: str | None = "stable-ts+mlx_whisper",
 ) -> list[dict[str, Any]]:
-    """Identify MLX-cloned scenes whose Whisper alignment confidence is low (slurring/swallowed syllables)."""
+    """Identify MLX-cloned scenes with low Whisper confidence, cross-clause slurs, or >=210ms mid-phrase splits."""
     flagged: list[dict[str, Any]] = []
     for s_idx, rec in enumerate(raw_scene_records):
         if rec.get("used_backend") != "mlx_clone":
             continue
         bounds = per_scene_boundaries.get(s_idx) or []
         probs = [float(b["probability"]) for b in bounds if b.get("probability") is not None]
-        if len(probs) < 3:
-            continue
-        avg_prob = sum(probs) / len(probs)
-        low_ratio = sum(1 for p in probs if p < 0.25) / len(probs)
-        if avg_prob < min_avg_prob or low_ratio > max_zero_ratio:
+        display_text = str(rec["ps"].get("display_text") or "")
+        reasons: list[str] = []
+        avg_prob = round(sum(probs) / len(probs), 3) if probs else 1.0
+        low_ratio = round(sum(1 for p in probs if p < 0.25) / len(probs), 3) if probs else 0.0
+        if len(probs) >= 3 and (avg_prob < min_avg_prob or low_ratio > max_zero_ratio):
+            reasons.append("low_confidence")
+
+        slurs = _detect_clause_slurs(
+            scene_id=rec["ps"]["scene_id"],
+            boundaries=bounds,
+            display_text=display_text,
+            alignment_backend=alignment_backend,
+            vad_wav=rec.get("vad_wav"),
+            min_gap_ms=75.0,
+        )
+        if slurs:
+            reasons.append("clause_slur")
+
+        splits = _detect_abnormal_char_pauses(
+            scene_id=rec["ps"]["scene_id"],
+            boundaries=bounds,
+            display_text=display_text,
+            alignment_backend=alignment_backend,
+            threshold_ms=210.0,
+        )
+        if splits:
+            reasons.append("mid_phrase_split")
+
+        if reasons:
             flagged.append(
                 {
                     "idx": s_idx,
                     "scene_id": rec["ps"]["scene_id"],
-                    "avg_prob": round(avg_prob, 3),
-                    "low_ratio": round(low_ratio, 3),
+                    "avg_prob": avg_prob,
+                    "low_ratio": low_ratio,
                     "word_count": len(probs),
+                    "reasons": reasons,
+                    "slur_count": len(slurs),
+                    "split_count": len(splits),
+                    "split_clauses": ("clause_slur" in reasons or "mid_phrase_split" in reasons),
                 }
             )
     return flagged
@@ -1622,6 +1838,7 @@ def _retry_low_confidence_mlx_scenes(
                 "out_mp3": str(mp3_cache),
                 "steps": retry_steps,
                 "seed": 42 + s_idx,
+                "split_clauses": bool(f_item.get("split_clauses")),
                 "reason": f_item,
             }
         )
@@ -1643,6 +1860,7 @@ def _retry_low_confidence_mlx_scenes(
                         "out_mp3": it["out_mp3"],
                         "steps": it["steps"],
                         "seed": it["seed"],
+                        "split_clauses": it["split_clauses"],
                     }
                     for it in retry_items
                 ],
@@ -1743,6 +1961,153 @@ def _rescale_fallback_boundaries(
     return scaled
 
 
+def _measure_acoustic_valley_ms(
+    wav_path: Path,
+    win_start_ms: float,
+    win_end_ms: float,
+    rms_thresh: float = 730.0,
+) -> float | None:
+    """Measure the longest contiguous quiet valley (10ms RMS < ~-33 dBFS) inside a PCM16 WAV window."""
+    if not wav_path or not wav_path.is_file():
+        return None
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            if wf.getsampwidth() != 2:
+                return None
+            sr = wf.getframerate()
+            n_ch = wf.getnchannels()
+            n_frames = wf.getnframes()
+            if sr <= 0 or n_frames <= 0:
+                return None
+            s_frame = max(0, min(n_frames, int(round(win_start_ms * sr / 1000.0))))
+            e_frame = max(s_frame, min(n_frames, int(round(win_end_ms * sr / 1000.0))))
+            if e_frame <= s_frame:
+                return 0.0
+            wf.setpos(s_frame)
+            raw = wf.readframes(e_frame - s_frame)
+        samples = array("h")
+        samples.frombytes(raw)
+        hop = max(1, int(round(0.010 * sr)))
+        total_frames = len(samples) // max(1, n_ch)
+        max_run_hops = 0
+        cur_run_hops = 0
+        for f0 in range(0, total_frames - hop + 1, hop):
+            acc = 0.0
+            count = hop * n_ch
+            base = f0 * n_ch
+            for k in range(base, base + count):
+                v = float(samples[k])
+                acc += v * v
+            rms = math.sqrt(acc / max(1, count))
+            if rms < rms_thresh:
+                cur_run_hops += 1
+                if cur_run_hops > max_run_hops:
+                    max_run_hops = cur_run_hops
+            else:
+                cur_run_hops = 0
+        return round(max_run_hops * (hop * 1000.0 / sr), 1)
+    except (OSError, wave.Error, EOFError):
+        return None
+
+
+def _detect_clause_slurs(
+    scene_id: str,
+    boundaries: list[dict[str, Any]],
+    display_text: str,
+    alignment_backend: str | None,
+    vad_wav: Path | None = None,
+    scene_start_ms: int = 0,
+    speech_offset_ms: int = 0,
+    min_gap_ms: float = 75.0,
+) -> list[dict[str, Any]]:
+    """Detect swallowed clause punctuation (comma/period gap < min_gap_ms in both alignment and acoustic RMS)."""
+    if alignment_backend != "stable-ts+mlx_whisper" or len(boundaries) < 2 or not display_text:
+        return []
+
+    ref_text = protect_tts_phrases(normalize_zh_numbers_for_tts(_SSML_BREAK_RE.sub("，", display_text))).strip()
+    ref_alnum = [(m.group(0).lower(), m.start()) for m in re.finditer(r"[\u4e00-\u9fffA-Za-z0-9]", ref_text)]
+    if len(ref_alnum) < 2:
+        return []
+    ref_stream = "".join(ch for ch, _ in ref_alnum)
+
+    tok_stream_parts: list[str] = []
+    tok_ranges: list[tuple[int, int]] = []
+    cursor = 0
+    for b in boundaries:
+        raw_tok = str(b.get("text") or "").strip()
+        alnum = "".join(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", raw_tok)).lower()
+        tok_ranges.append((cursor, cursor + len(alnum)))
+        if alnum:
+            tok_stream_parts.append(alnum)
+        cursor += len(alnum)
+
+    tok_stream = "".join(tok_stream_parts)
+    if not tok_stream:
+        return []
+    tok_to_ref = _map_stream_to_wb(tok_stream, ref_stream)
+
+    warnings_out: list[dict[str, Any]] = []
+    for i in range(1, len(boundaries)):
+        prev_tok = boundaries[i - 1]
+        curr_tok = boundaries[i]
+        p_rng = tok_ranges[i - 1]
+        c_rng = tok_ranges[i]
+        if p_rng[1] <= p_rng[0] or c_rng[1] <= c_rng[0]:
+            continue
+        left_ref_idx = tok_to_ref[p_rng[1] - 1]
+        right_ref_idx = tok_to_ref[c_rng[0]]
+        if left_ref_idx is None or right_ref_idx is None or right_ref_idx <= left_ref_idx:
+            continue
+
+        pos_l = ref_alnum[left_ref_idx][1]
+        pos_r = ref_alnum[right_ref_idx][1]
+        between = ref_text[pos_l + 1 : pos_r]
+        m_punct = _CLAUSE_SLUR_PUNCT_RE.search(between)
+        if not m_punct:
+            continue
+        punct = m_punct.group(0)
+
+        prev_end_ms = float(prev_tok.get("offset_ms", 0.0)) + float(prev_tok.get("duration_ms", 0.0))
+        curr_start_ms = float(curr_tok.get("offset_ms", 0.0))
+        aligned_gap_ms = round(curr_start_ms - prev_end_ms, 1)
+        if aligned_gap_ms >= min_gap_ms:
+            continue
+
+        acoustic_valley_ms = _measure_acoustic_valley_ms(
+            vad_wav,
+            max(0.0, prev_end_ms - 90.0),
+            curr_start_ms + 90.0,
+        ) if vad_wav is not None else None
+        if acoustic_valley_ms is not None and acoustic_valley_ms >= min_gap_ms:
+            continue
+
+        ctx_start = max(0, pos_l - 4)
+        ctx_end = min(len(ref_text), pos_r + 5)
+        left_ctx = ref_text[ctx_start : pos_l + 1]
+        right_ctx = ref_text[pos_r:ctx_end]
+        global_at_ms = max(0, round(scene_start_ms + speech_offset_ms + prev_end_ms))
+
+        print(
+            f"[audio_engine SLUR WARN] {scene_id}: 跨句标点粘连 '{punct}' "
+            f"(aligned={aligned_gap_ms:.0f}ms, valley={acoustic_valley_ms if acoustic_valley_ms is not None else 'n/a'}ms < {min_gap_ms:.0f}ms) "
+            f"@ {global_at_ms}ms — 「{left_ctx}{punct}{right_ctx}」",
+            file=sys.stderr,
+        )
+        warnings_out.append(
+            {
+                "scene_id": scene_id,
+                "punct": punct,
+                "left_context": left_ctx,
+                "right_context": right_ctx,
+                "aligned_gap_ms": aligned_gap_ms,
+                "acoustic_valley_ms": acoustic_valley_ms,
+                "global_at_ms": global_at_ms,
+            }
+        )
+
+    return warnings_out
+
+
 def _detect_abnormal_char_pauses(
     scene_id: str,
     boundaries: list[dict[str, Any]],
@@ -1752,7 +2117,7 @@ def _detect_abnormal_char_pauses(
     speech_offset_ms: int = 0,
     threshold_ms: float = ABNORMAL_CHAR_PAUSE_WARN_MS,
 ) -> list[dict[str, Any]]:
-    """Detect >180ms pauses between adjacent Chinese characters at non-punctuation positions (stable-ts char-level only)."""
+    """Detect non-punctuation pauses (>180ms Hanzi-Hanzi, >200ms Hanzi-ASCII) using stable-ts word boundaries."""
     if alignment_backend != "stable-ts+mlx_whisper" or len(boundaries) < 2 or not display_text:
         return []
 
@@ -1788,13 +2153,18 @@ def _detect_abnormal_char_pauses(
             continue
         if _PAUSE_TRAIL_PUNCT_RE.search(prev_raw) or _PAUSE_LEAD_PUNCT_RE.search(curr_raw):
             continue
-        if not _ZH_TAIL_RE.search(prev_raw) or not _ZH_HEAD_RE.search(curr_raw):
+        if not _ALNUM_TAIL_RE.search(prev_raw) or not _ALNUM_HEAD_RE.search(curr_raw):
             continue
+        is_zh_zh = bool(_ZH_TAIL_RE.search(prev_raw) and _ZH_HEAD_RE.search(curr_raw))
+        has_any_zh = bool(_HAS_ZH_RE.search(prev_raw) or _HAS_ZH_RE.search(curr_raw))
+        if not has_any_zh:
+            continue
+        eff_threshold = threshold_ms if is_zh_zh else max(threshold_ms, 200.0)
 
         prev_end_ms = float(prev_tok.get("offset_ms", 0.0)) + float(prev_tok.get("duration_ms", 0.0))
         curr_start_ms = float(curr_tok.get("offset_ms", 0.0))
         gap_ms = round(curr_start_ms - prev_end_ms, 1)
-        if gap_ms <= threshold_ms:
+        if gap_ms <= eff_threshold:
             continue
 
         p_rng = tok_ranges[i - 1]
@@ -1808,7 +2178,8 @@ def _detect_abnormal_char_pauses(
 
         pos_l = ref_alnum[left_ref_idx][1]
         pos_r = ref_alnum[right_ref_idx][1]
-        if _PAUSE_BETWEEN_PUNCT_RE.search(ref_text[pos_l + 1 : pos_r]):
+        # 使用不含普通空格的真实标点正则，避免漏检 "贴进 WPS" 这类被插空格的中英词边界
+        if _PAUSE_BETWEEN_REAL_PUNCT_RE.search(ref_text[pos_l + 1 : pos_r]):
             continue
 
         ch_l, ch_r = prev_raw[-1], curr_raw[0]
@@ -1826,8 +2197,8 @@ def _detect_abnormal_char_pauses(
         global_at_ms = max(0, round(scene_start_ms + speech_offset_ms + prev_end_ms))
 
         print(
-            f"[audio_engine PAUSE WARN] {scene_id}: 非标点相邻汉字异常停顿 {gap_ms:.0f}ms "
-            f"(>{threshold_ms:.0f}ms) @ {global_at_ms}ms — 词语定位「{marked_context}」('{ch_l}'→'{ch_r}')",
+            f"[audio_engine PAUSE WARN] {scene_id}: 非标点相邻异常停顿 {gap_ms:.0f}ms "
+            f"(>{eff_threshold:.0f}ms) @ {global_at_ms}ms — 词语定位「{marked_context}」('{prev_raw}'→'{curr_raw}')",
             file=sys.stderr,
         )
         warnings_out.append(
@@ -1835,6 +2206,8 @@ def _detect_abnormal_char_pauses(
                 "scene_id": scene_id,
                 "left_char": ch_l,
                 "right_char": ch_r,
+                "left_token": prev_raw,
+                "right_token": curr_raw,
                 "word_context": marked_context,
                 "clause_snippet": f"{left_ctx}{right_ctx}",
                 "gap_ms": gap_ms,
@@ -2338,6 +2711,7 @@ def synthesize_scenes_cached(
         all_sfx_cues: list[dict[str, Any]] = []
         speech_intervals_ms: list[list[int]] = []
         abnormal_pause_warnings: list[dict[str, Any]] = []
+        clause_slur_warnings: list[dict[str, Any]] = []
 
         for s_idx, rec in enumerate(raw_scene_records):
             ps = rec["ps"]
@@ -2358,6 +2732,16 @@ def synthesize_scenes_cached(
                 speech_offset_ms=0,
             )
             abnormal_pause_warnings.extend(scene_pause_warns)
+            scene_slur_warns = _detect_clause_slurs(
+                scene_id=scene_id,
+                boundaries=stable_bounds,
+                display_text=ps["scene_display_text"],
+                alignment_backend=align_res.get("backend"),
+                vad_wav=rec.get("vad_wav"),
+                scene_start_ms=win["scene_start_ms"],
+                speech_offset_ms=0,
+            )
+            clause_slur_warnings.extend(scene_slur_warns)
 
             boundaries = stable_bounds
             if not boundaries and rec["fallback_bounds"]:
@@ -2400,6 +2784,7 @@ def synthesize_scenes_cached(
                     sub_char_spans=line_spans[j],
                     sub_expected_to_wb=sub_wb_slice,
                     wb_times_precomputed=wb_times_sc,
+                    raw_narration=str(prep.get("raw") or ""),
                 )
                 line_obj = {
                     "index": len(all_lines_flat),
@@ -2475,6 +2860,7 @@ def synthesize_scenes_cached(
                     "end_frame": round(win["scene_end_ms"] * fps / 1000.0),
                     "vad_stats": win["vad_stats"],
                     "abnormal_pause_warnings": scene_pause_warns,
+                    "clause_slur_warnings": scene_slur_warns,
                     "sfx_cues": scene_sfx_out,
                     "lines": scene_lines_out,
                 }
@@ -2513,6 +2899,7 @@ def synthesize_scenes_cached(
         "cache_misses": cache_misses,
         "phrase_warnings": phrase_warnings,
         "abnormal_pause_warnings": abnormal_pause_warnings,
+        "clause_slur_warnings": clause_slur_warnings,
         "whisper_qa_warnings": [],
         "voice_track_path": str(voice_track_path),
         "word_timestamps": global_words,
@@ -3051,6 +3438,7 @@ def _align_storyboard_subtitles(
     speech_offset_ms: int,
     all_lines_flat: list[dict[str, Any]],
     normalize_numbers: bool = False,
+    raw_narration: str = "",
 ) -> list[dict[str, Any]]:
     """Compute scene-relative subtitle timings and highlightTimings from final stable-ts word timestamps."""
     if not raw_subs:
@@ -3141,6 +3529,7 @@ def _align_storyboard_subtitles(
             sub_char_spans=line_char_spans[j],
             sub_expected_to_wb=sub_wb_slice,
             wb_times_precomputed=wb_times,
+            raw_narration=raw_narration,
         )
 
         sub["zh"] = prepared[j]["zh"]
@@ -3507,9 +3896,13 @@ def process_storyboard(
         ) = _assemble_loudnorm_and_align(vad_results)
         mlx_stats["align_elapsed_sec"] = align_res.get("elapsed_sec", 0.0)
 
-        # Step 4b: Whisper-confidence self-healing retry for slurred MLX-cloned scenes (single pass)
+        # Step 4b: Whisper-confidence + clause-slur + mid-phrase-split self-healing retry (single pass)
         if os.environ.get("AUDIO_WHISPER_RETRY", "1") != "0" and "mlx_clone" in backends_used:
-            flagged_mlx = _evaluate_low_confidence_mlx_scenes(raw_scene_records, per_scene_boundaries)
+            flagged_mlx = _evaluate_low_confidence_mlx_scenes(
+                raw_scene_records,
+                per_scene_boundaries,
+                alignment_backend=align_res.get("backend"),
+            )
             if flagged_mlx:
                 retried_info = _retry_low_confidence_mlx_scenes(
                     flagged_scenes=flagged_mlx,
@@ -3556,6 +3949,7 @@ def process_storyboard(
         all_sfx_cues: list[dict[str, Any]] = []
         speech_intervals_ms: list[list[int]] = []
         abnormal_pause_warnings: list[dict[str, Any]] = []
+        clause_slur_warnings: list[dict[str, Any]] = []
 
         for s_idx, rec in enumerate(raw_scene_records):
             ps = rec["ps"]
@@ -3593,6 +3987,16 @@ def process_storyboard(
                 speech_offset_ms=speech_offset_ms,
             )
             abnormal_pause_warnings.extend(scene_pause_warns)
+            scene_slur_warns = _detect_clause_slurs(
+                scene_id=scene_id,
+                boundaries=stable_bounds,
+                display_text=display_text,
+                alignment_backend=align_res.get("backend"),
+                vad_wav=rec.get("vad_wav"),
+                scene_start_ms=scene_start_ms,
+                speech_offset_ms=speech_offset_ms,
+            )
+            clause_slur_warnings.extend(scene_slur_warns)
 
             boundaries = stable_bounds
             if not boundaries and rec["fallback_bounds"]:
@@ -3727,6 +4131,7 @@ def process_storyboard(
                 speech_offset_ms=speech_offset_ms,
                 all_lines_flat=all_lines_flat,
                 normalize_numbers=bool(boundaries) or (rec["used_backend"] == "mlx_clone"),
+                raw_narration=raw_narration,
             )
 
             if boundaries:
@@ -3789,6 +4194,7 @@ def process_storyboard(
                     "end_frame": end_frame,
                     "vad_stats": win["vad_stats"],
                     "abnormal_pause_warnings": scene_pause_warns,
+                    "clause_slur_warnings": scene_slur_warns,
                     "audio_path": str(scene_out_wav),
                     "sfx_cues": scene_sfx_meta,
                     "lines": scene_lines_out,
@@ -3830,6 +4236,7 @@ def process_storyboard(
         "cache_misses": cache_misses,
         "phrase_warnings": phrase_warnings,
         "abnormal_pause_warnings": abnormal_pause_warnings,
+        "clause_slur_warnings": clause_slur_warnings,
         "whisper_qa_warnings": [],
         "voice_track_path": str(voice_track_path),
         "word_timestamps": global_words,

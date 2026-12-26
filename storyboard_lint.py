@@ -1150,6 +1150,8 @@ class Linter:
                         if len(highlights) > 2:
                             self.error(f"{sub_path}.highlights", f"单条字幕 highlights 最多 2 个（当前 {len(highlights)} 个，严禁整句高亮）")
                         for h_item in highlights:
+                            h_occ: int | None = None
+                            h_start_idx: int | None = None
                             if isinstance(h_item, str):
                                 h_word = h_item
                                 h_style = "pop_yellow"
@@ -1161,6 +1163,24 @@ class Linter:
                                         f"{sub_path}.highlights",
                                         f"非法高亮动效样式 '{h_style}'，仅允许: {sorted(ALLOWED_HIGHLIGHT_STYLES)}",
                                     )
+                                raw_occ = h_item.get("occurrence")
+                                if raw_occ is not None:
+                                    if isinstance(raw_occ, bool) or not isinstance(raw_occ, int) or raw_occ < 0:
+                                        self.error(
+                                            f"{sub_path}.highlights",
+                                            f"高亮词 '{h_word}' 的 occurrence 必须为非负整数",
+                                        )
+                                    else:
+                                        h_occ = raw_occ
+                                raw_si = h_item.get("startIdx")
+                                if raw_si is not None:
+                                    if isinstance(raw_si, bool) or not isinstance(raw_si, int) or raw_si < 0:
+                                        self.error(
+                                            f"{sub_path}.highlights",
+                                            f"高亮词 '{h_word}' 的 startIdx 必须为非负整数",
+                                        )
+                                    else:
+                                        h_start_idx = raw_si
                             else:
                                 self.error(f"{sub_path}.highlights", "highlights 元素必须为字符串或 {word, style} 对象")
                                 continue
@@ -1174,6 +1194,30 @@ class Linter:
                                     f"高亮词 '{h_clean}' 未出现在对应中文字幕 '{zh}' 中",
                                 )
                             else:
+                                if isinstance(zh, str):
+                                    matches: list[int] = []
+                                    cursor = 0
+                                    while cursor <= len(zh) - len(h_clean):
+                                        pos = zh.find(h_clean, cursor)
+                                        if pos < 0:
+                                            break
+                                        matches.append(pos)
+                                        cursor = pos + 1
+                                    if h_occ is not None and h_occ >= len(matches):
+                                        self.error(
+                                            f"{sub_path}.highlights",
+                                            f"高亮词 '{h_clean}' 的 occurrence={h_occ} 越界（字幕 '{zh}' 仅匹配 {len(matches)} 处）",
+                                        )
+                                    if h_start_idx is not None and h_start_idx not in matches:
+                                        self.error(
+                                            f"{sub_path}.highlights",
+                                            f"高亮词 '{h_clean}' 的 startIdx={h_start_idx} 未命中字幕 '{zh}'（有效起始位置: {matches}）",
+                                        )
+                                    if len(matches) > 1 and h_occ is None and h_start_idx is None:
+                                        self.warn(
+                                            f"{sub_path}.highlights",
+                                            f"高亮词 '{h_clean}' 在字幕 '{zh}' 中存在 {len(matches)} 处重叠或重复匹配（易跨词错位如「字数数数」），请补充 occurrence/startIdx 或改选无歧义核心词",
+                                        )
                                 zh_chars = len(re.findall(r"[\u4e00-\u9fff]", h_clean))
                                 has_ascii = bool(re.search(r"[A-Za-z0-9]", h_clean))
                                 if zh_chars >= MAX_HIGHLIGHT_ZH_CHARS_ERROR:

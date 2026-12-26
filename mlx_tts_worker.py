@@ -172,6 +172,8 @@ def normalize_zh_numbers_for_tts(text: str) -> str:
 
     # Strip accidental whitespace around "/" in numeric fractions and between numbers and units
     out = re.sub(r"(\d+)\s*/\s*(\d+)", r"\1/\2", text)
+    # F5-TTS vocab lacks full-width '；' and '：'; normalize them to '，' so pauses are preserved
+    out = out.replace("；", "，").replace("：", "，")
     for pattern, repl in TECH_PRONUNCIATION_MAP:
         out = re.sub(pattern, repl, out, flags=re.IGNORECASE)
     out = re.sub(
@@ -186,6 +188,8 @@ def normalize_zh_numbers_for_tts(text: str) -> str:
     out = re.sub(r"(?<![\d.])(\d{1,3})点(\d{1,3})点(\d{1,3})点(\d{1,3})(?![\d.])", _repl_ipv4, out)
     out = re.sub(r"(\d+)\.(\d+)", _repl_dec, out)
     out = re.sub(r"\d+", _repl_int, out)
+    # Collapse duplicate punctuation after replacement
+    out = re.sub(r"[，,]{2,}", "，", out)
     # Gently separate Hanzi and Latin acronyms so pinyin tokenizer does not slur boundaries
     out = re.sub(r"([\u4e00-\u9fff])([A-Za-z])", r"\1 \2", out)
     out = re.sub(r"([A-Za-z])([\u4e00-\u9fff])", r"\1 \2", out)
@@ -198,7 +202,9 @@ def _count_spoken_syllables_for_duration(text: str) -> float:
     eng_tokens = re.findall(r"[A-Za-z]+", text)
     eng_syl = 0.0
     for tok in eng_tokens:
-        if len(tok) <= 3:
+        if len(tok) == 1:
+            eng_syl += 1.15
+        elif len(tok) <= 3:
             eng_syl += 2.0
         elif len(tok) <= 7:
             eng_syl += 2.5
@@ -213,15 +219,102 @@ def _estimate_chinese_duration_sec(
     speed: float = 1.0,
     ref_cps: float = 5.0,
 ) -> float:
-    """Compute a balanced generation duration (~4.8-5.1 syl/s) so speech is crisp and natural without rushing or mid-word gaps."""
+    """Compute a balanced generation duration (~4.8-5.1 syl/s) preserving comma & sentence breath gaps at atempo=1.00."""
     syllables = _count_spoken_syllables_for_duration(text)
     comma_pauses = len(re.findall(r"[，、,;；:：]", text))
     end_pauses = len(re.findall(r"[。！？.!?]", text))
-    # Generate near reference voice's natural pace (~5.1-5.3 syl/s) to avoid Flow-Matching mid-word splits,
-    # then use gentle atempo (~0.88) to settle final listening speed to ~4.65-4.75 chars/s.
+    # Adapt pause budget to default atempo=1.00 (excess silence is later tightened cleanly by silero-vad).
     effective_cps = max(4.8, min(5.30, float(ref_cps) * 0.90)) * max(0.5, speed)
-    est = (syllables / effective_cps) + comma_pauses * 0.10 + end_pauses * 0.16 + 0.25
+    est = (syllables / effective_cps) + comma_pauses * 0.16 + end_pauses * 0.24 + 0.25
     return max(1.4, round(est, 3))
+
+
+def _split_tts_clauses(spoken_text: str) -> list[tuple[str, str]]:
+    """Split normalized spoken text by clause punctuation, merging tiny fragments (<3 chars) safely."""
+    parts = re.split(r"([，。！？；：,.!?;:]+)", spoken_text.strip())
+    raw_pairs: list[tuple[str, str]] = []
+    i = 0
+    while i < len(parts):
+        chunk = parts[i].strip()
+        punct = parts[i + 1].strip() if i + 1 < len(parts) else ""
+        i += 2
+        if not chunk:
+            continue
+        raw_pairs.append((chunk, punct))
+
+    if len(raw_pairs) <= 1:
+        return raw_pairs
+
+    def _core_len(s: str) -> int:
+        return len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", s))
+
+    merged: list[tuple[str, str]] = []
+    for chunk, punct in raw_pairs:
+        if _core_len(chunk) < 3 and merged:
+            prev_c, prev_p = merged[-1]
+            joiner = "，" if prev_p in (",", "，", "、", ";", "；", ":", "：") else prev_p
+            merged[-1] = (f"{prev_c}{joiner}{chunk}", punct)
+        else:
+            merged.append((chunk, punct))
+
+    if len(merged) >= 2 and _core_len(merged[0][0]) < 3:
+        first_c, first_p = merged[0]
+        second_c, second_p = merged[1]
+        joiner = "，" if first_p in (",", "，", "、", ";", "；", ":", "：") else first_p
+        merged = [(f"{first_c}{joiner}{second_c}", second_p)] + merged[2:]
+
+    finalized: list[tuple[str, str]] = []
+    for chunk, punct in merged:
+        if punct and any(ch in punct for ch in ("？", "?")):
+            end_p = "？"
+        elif punct and any(ch in punct for ch in ("！", "!")):
+            end_p = "！"
+        else:
+            end_p = "。"
+        finalized.append((f"{chunk}{end_p}", punct))
+    return finalized
+
+
+def _trim_clause_wave_tight(
+    gen_wave: Any,
+    sr: int = TARGET_SR,
+    lead_pad_ms: float = 12.0,
+    tail_pad_ms: float = 18.0,
+    fade_ms: float = 12.0,
+    threshold_db: float = -38.0,
+) -> Any:
+    """Tightly trim leading/trailing silence on a single clause wave with raised-cosine edge fades."""
+    import numpy as np
+
+    arr = np.asarray(gen_wave, dtype=np.float32).copy()
+    if arr.size == 0:
+        return arr
+
+    hop = max(1, int(0.01 * sr))
+    thresh = 10.0 ** (threshold_db / 20.0)
+    first_idx = 0
+    last_idx = arr.size
+    found_start = False
+    for pos in range(0, arr.size, hop):
+        win = arr[pos : min(arr.size, pos + hop)]
+        if win.size and float(np.sqrt(np.mean(np.square(win)))) >= thresh:
+            first_idx = pos
+            found_start = True
+            break
+    if not found_start:
+        return arr
+
+    for pos in range(max(0, arr.size - hop), first_idx - 1, -hop):
+        win = arr[pos : min(arr.size, pos + hop)]
+        if win.size and float(np.sqrt(np.mean(np.square(win)))) >= thresh:
+            last_idx = min(arr.size, pos + hop)
+            break
+
+    s_idx = max(0, first_idx - int(round(lead_pad_ms * sr / 1000.0)))
+    e_idx = min(arr.size, last_idx + int(round(tail_pad_ms * sr / 1000.0)))
+    trimmed = arr[s_idx:e_idx].copy()
+    fade_n = min(trimmed.size // 2, max(1, int(round(fade_ms * sr / 1000.0))))
+    return _apply_raised_cosine_fade(trimmed, fade_n, fade_in=True, fade_out=True)
 
 
 def _clean_gen_boundaries(gen_wave: Any, sr: int = TARGET_SR) -> Any:
@@ -481,28 +574,68 @@ def run_batch_tts(manifest_path: Path) -> dict[str, Any]:
                 raise ValueError(f"Scene '{scene_id}' has empty TTS text.")
 
             spoken_text = normalize_zh_numbers_for_tts(text)
-            gen_sec = _estimate_chinese_duration_sec(spoken_text, speed=speed, ref_cps=ref_cps)
-            total_frames = int((ref_sec + gen_sec) * (TARGET_SR / 256.0))
             item_steps = int(item.get("steps") or steps)
             item_seed = item.get("seed", default_seed)
-            if item_seed is not None:
-                mx.random.seed(int(item_seed))
+            split_clauses = bool(item.get("split_clauses"))
+            clauses = _split_tts_clauses(spoken_text) if split_clauses else []
 
-            prompt_tokens = convert_char_to_pinyin([f"{ref_text} {spoken_text}"])
+            if split_clauses and len(clauses) > 1:
+                clause_waves: list[Any] = []
+                for c_idx, (clause_txt, orig_punct) in enumerate(clauses):
+                    c_sec = _estimate_chinese_duration_sec(clause_txt, speed=speed, ref_cps=ref_cps)
+                    c_frames = int((ref_sec + c_sec) * (TARGET_SR / 256.0))
+                    if item_seed is not None:
+                        mx.random.seed(int(item_seed) + c_idx)
+                    c_tokens = convert_char_to_pinyin([f"{ref_text} {clause_txt}"])
+                    c_wave, _ = f5tts.sample(
+                        mx.expand_dims(ref_mx, axis=0),
+                        text=c_tokens,
+                        duration=c_frames,
+                        steps=item_steps,
+                        method="rk4",
+                        cfg_strength=2.0,
+                        sway_sampling_coef=-1.0,
+                        speed=speed,
+                    )
+                    c_gen = c_wave[ref_frames_24k:]
+                    mx.eval(c_gen)
+                    c_clean = _clean_gen_boundaries(np.array(c_gen), sr=TARGET_SR)
+                    c_tight = _trim_clause_wave_tight(
+                        c_clean,
+                        sr=TARGET_SR,
+                        lead_pad_ms=12.0,
+                        tail_pad_ms=18.0,
+                        fade_ms=12.0,
+                        threshold_db=-38.0,
+                    )
+                    clause_waves.append(c_tight)
+                    if c_idx < len(clauses) - 1:
+                        is_sentence_end = any(ch in orig_punct for ch in (".", "。", "！", "!", "？", "?"))
+                        gap_ms = 185.0 if is_sentence_end else 115.0
+                        gap_samples = int(round(gap_ms * TARGET_SR / 1000.0))
+                        clause_waves.append(np.zeros(gap_samples, dtype=np.float32))
+                clean_wave = np.concatenate(clause_waves, axis=0)
+            else:
+                gen_sec = _estimate_chinese_duration_sec(spoken_text, speed=speed, ref_cps=ref_cps)
+                total_frames = int((ref_sec + gen_sec) * (TARGET_SR / 256.0))
+                if item_seed is not None:
+                    mx.random.seed(int(item_seed))
 
-            wave, _ = f5tts.sample(
-                mx.expand_dims(ref_mx, axis=0),
-                text=prompt_tokens,
-                duration=total_frames,
-                steps=item_steps,
-                method="rk4",
-                cfg_strength=2.0,
-                sway_sampling_coef=-1.0,
-                speed=speed,
-            )
-            gen_wave = wave[ref_frames_24k:]
-            mx.eval(gen_wave)
-            clean_wave = _clean_gen_boundaries(np.array(gen_wave), sr=TARGET_SR)
+                prompt_tokens = convert_char_to_pinyin([f"{ref_text} {spoken_text}"])
+
+                wave, _ = f5tts.sample(
+                    mx.expand_dims(ref_mx, axis=0),
+                    text=prompt_tokens,
+                    duration=total_frames,
+                    steps=item_steps,
+                    method="rk4",
+                    cfg_strength=2.0,
+                    sway_sampling_coef=-1.0,
+                    speed=speed,
+                )
+                gen_wave = wave[ref_frames_24k:]
+                mx.eval(gen_wave)
+                clean_wave = _clean_gen_boundaries(np.array(gen_wave), sr=TARGET_SR)
 
             raw_wav = tmp_dir / f"{idx:03d}_raw.wav"
             trimmed_wav = tmp_dir / f"{idx:03d}_trimmed.wav"
