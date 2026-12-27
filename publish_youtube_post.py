@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -484,30 +485,59 @@ def run_login(profile_dir: Path, channel_id: str, cookie_out: Path | None) -> in
     return 0
 
 
+def _close_persistent_browser_bounded(pw, ctx, profile_dir: Path, timeout_sec: float = 6.0) -> None:
+    """Close Playwright persistent context with a bounded timeout so Chrome hang never stalls Phase 5 for 600s."""
+    def _do_close() -> None:
+        if ctx is not None:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+        if pw is not None:
+            try:
+                pw.stop()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_do_close, daemon=True)
+    t.start()
+    t.join(timeout=timeout_sec)
+    if t.is_alive():
+        pattern = f"--user-data-dir={profile_dir}"
+        try:
+            subprocess.run(["pkill", "-TERM", "-f", pattern], capture_output=True, timeout=5)
+            time.sleep(0.8)
+            subprocess.run(["pkill", "-KILL", "-f", pattern], capture_output=True, timeout=5)
+        except Exception:
+            pass
+        t.join(timeout=2.0)
+
+
 def run_check(profile_dir: Path, channel_id: str, cookie_out: Path | None, headless: bool) -> int:
     """Check whether the saved YouTube browser session is still authenticated."""
     sync_playwright, _ = _get_sync_playwright()
     posts_url = f"https://www.youtube.com/channel/{channel_id}/posts"
-    with sync_playwright() as pw:
+    pw = sync_playwright().start()
+    ctx = None
+    try:
         ctx = _launch_persistent_context(pw, profile_dir, headless=headless)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        try:
-            page.goto(posts_url, wait_until="domcontentloaded", timeout=45000)
-            page.wait_for_timeout(3000)
-            ok = _is_logged_in(page)
-            if ok:
-                _export_storage_state(ctx, cookie_out)
-                print(json.dumps({"status": "VALID", "channel_id": channel_id, "url": page.url}, ensure_ascii=False))
-                return 0
-            print(
-                f"LOGIN_REQUIRED: YouTube session is not logged in. Run:\n"
-                f"  /Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 "
-                f"{Path(__file__).resolve()} --login",
-                file=sys.stderr,
-            )
-            return 2
-        finally:
-            ctx.close()
+        page.goto(posts_url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(3000)
+        ok = _is_logged_in(page)
+        if ok:
+            _export_storage_state(ctx, cookie_out)
+            print(json.dumps({"status": "VALID", "channel_id": channel_id, "url": page.url}, ensure_ascii=False))
+            return 0
+        print(
+            f"LOGIN_REQUIRED: YouTube session is not logged in. Run:\n"
+            f"  /Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 "
+            f"{Path(__file__).resolve()} --login",
+            file=sys.stderr,
+        )
+        return 2
+    finally:
+        _close_persistent_browser_bounded(pw, ctx, profile_dir)
 
 
 def run_browser_publish(payload: dict[str, Any]) -> int:
@@ -540,146 +570,147 @@ def run_browser_publish(payload: dict[str, Any]) -> int:
         "published_at": None,
     }
 
-    with sync_playwright() as pw:
+    pw = sync_playwright().start()
+    ctx = None
+    try:
         ctx = _launch_persistent_context(pw, profile_dir, headless=headless)
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.set_default_timeout(45000)
-        try:
-            page.goto(posts_url, wait_until="domcontentloaded", timeout=45000)
-            page.wait_for_timeout(3500)
+        page.goto(posts_url, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(3500)
 
-            if not _is_logged_in(page):
-                result["status"] = "LOGIN_REQUIRED"
-                result["message"] = (
-                    "YouTube 登录态不存在或已失效，请先执行一次交互登录："
-                    "/Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 "
-                    f"{Path(__file__).resolve()} --login"
-                )
-                snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                print(
-                    f"LOGIN_REQUIRED: Run once to sign in:\n"
-                    f"  /Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 "
-                    f"{Path(__file__).resolve()} --login",
-                    file=sys.stderr,
-                )
-                return 2
-
-            if not _ensure_post_dialog_visible(page):
-                result["message"] = "已登录，但未在频道帖子页找到发帖编辑框 (ytd-backstage-post-dialog-renderer)"
-                snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                print(json.dumps(result, ensure_ascii=False, indent=2), file=sys.stderr)
-                return 1
-
-            before_ids = _collect_post_ids(page)
-            dialog = page.locator("ytd-backstage-post-dialog-renderer").first
-
-            if images:
-                result["uploaded_preview_count"] = _upload_post_images(page, dialog, images)
-
-            box = dialog.locator("#contenteditable-root[contenteditable='true'], div[contenteditable='true']").first
-            box.wait_for(state="visible", timeout=15000)
-            box.click()
-            page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
-            page.keyboard.press("Backspace")
-            try:
-                box.fill(text)
-            except Exception:
-                page.keyboard.insert_text(text)
-
-            try:
-                box.evaluate(
-                    "el => { el.dispatchEvent(new Event('input', { bubbles: true })); "
-                    "el.dispatchEvent(new Event('change', { bubbles: true })); }"
-                )
-            except Exception:
-                pass
-            page.wait_for_timeout(500)
-            _dismiss_hashtag_dropdown(page)
-
-            if settle_seconds > 0:
-                time.sleep(settle_seconds)
-
-            submit_btn = dialog.locator(
-                "#submit-button button, ytd-button-renderer#submit-button button, #submit-button"
-            ).first
-            submit_btn.wait_for(state="visible", timeout=15000)
-
-            for _ in range(20):
-                disabled_attr = submit_btn.get_attribute("disabled")
-                aria_disabled = submit_btn.get_attribute("aria-disabled")
-                if disabled_attr is None and aria_disabled != "true":
-                    break
-                page.wait_for_timeout(500)
-
-            if draft_only:
-                result["status"] = "DRAFT_READY"
-                _export_storage_state(ctx, cookie_out)
-                snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                print(json.dumps(result, ensure_ascii=False, indent=2))
-                return 0
-
-            submit_btn.click(timeout=10000)
-
-            new_post_id = None
-            for _ in range(20):
-                page.wait_for_timeout(1000)
-                after_ids = _collect_post_ids(page)
-                for pid in after_ids:
-                    if pid not in before_ids:
-                        new_post_id = pid
-                        break
-                if new_post_id:
-                    break
-
-            if not new_post_id:
-                page.goto(posts_url, wait_until="domcontentloaded", timeout=45000)
-                page.wait_for_timeout(3000)
-                after_ids = _collect_post_ids(page)
-                for pid in after_ids:
-                    if pid not in before_ids:
-                        new_post_id = pid
-                        break
-
-            _export_storage_state(ctx, cookie_out)
-            result["status"] = "SUCCESS"
-            result["post_id"] = new_post_id
-            result["post_url"] = f"https://www.youtube.com/post/{new_post_id}" if new_post_id else posts_url
-            result["published_at"] = datetime.now(timezone.utc).isoformat()
-            # Persist early receipt before polling/posting self-comment
+        if not _is_logged_in(page):
+            result["status"] = "LOGIN_REQUIRED"
+            result["message"] = (
+                "YouTube 登录态不存在或已失效，请先执行一次交互登录："
+                "/Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 "
+                f"{Path(__file__).resolve()} --login"
+            )
             snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(
+                f"LOGIN_REQUIRED: Run once to sign in:\n"
+                f"  /Users/caozhaorui/workspace/medias/video-engine/.venv/bin/python3 "
+                f"{Path(__file__).resolve()} --login",
+                file=sys.stderr,
+            )
+            return 2
 
-            self_comment_text = str(payload.get("self_comment") or "").strip()
-            if self_comment_text and new_post_id:
-                try:
-                    import self_comment as _self_comment
+        if not _ensure_post_dialog_visible(page):
+            result["message"] = "已登录，但未在频道帖子页找到发帖编辑框 (ytd-backstage-post-dialog-renderer)"
+            snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps(result, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 1
 
-                    comment_res = _self_comment.post_youtube_self_comment(
-                        page,
-                        result["post_url"],
-                        self_comment_text,
-                        source=str(payload.get("self_comment_source") or "auto_generated"),
-                        max_wait_seconds=int(payload.get("comment_timeout", 300)),
-                    )
-                except Exception as comment_exc:
-                    comment_res = {
-                        "status": "FAILED",
-                        "post_url": result["post_url"],
-                        "comment": self_comment_text,
-                        "message": str(comment_exc),
-                    }
-                result["self_comment"] = comment_res
-                snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        before_ids = _collect_post_ids(page)
+        dialog = page.locator("ytd-backstage-post-dialog-renderer").first
 
-            print(f"Saved YouTube post record: {snap_path}")
+        if images:
+            result["uploaded_preview_count"] = _upload_post_images(page, dialog, images)
+
+        box = dialog.locator("#contenteditable-root[contenteditable='true'], div[contenteditable='true']").first
+        box.wait_for(state="visible", timeout=15000)
+        box.click()
+        page.keyboard.press("Meta+A" if sys.platform == "darwin" else "Control+A")
+        page.keyboard.press("Backspace")
+        try:
+            box.fill(text)
+        except Exception:
+            page.keyboard.insert_text(text)
+
+        try:
+            box.evaluate(
+                "el => { el.dispatchEvent(new Event('input', { bubbles: true })); "
+                "el.dispatchEvent(new Event('change', { bubbles: true })); }"
+            )
+        except Exception:
+            pass
+        page.wait_for_timeout(500)
+        _dismiss_hashtag_dropdown(page)
+
+        if settle_seconds > 0:
+            time.sleep(settle_seconds)
+
+        submit_btn = dialog.locator(
+            "#submit-button button, ytd-button-renderer#submit-button button, #submit-button"
+        ).first
+        submit_btn.wait_for(state="visible", timeout=15000)
+
+        for _ in range(20):
+            disabled_attr = submit_btn.get_attribute("disabled")
+            aria_disabled = submit_btn.get_attribute("aria-disabled")
+            if disabled_attr is None and aria_disabled != "true":
+                break
+            page.wait_for_timeout(500)
+
+        if draft_only:
+            result["status"] = "DRAFT_READY"
+            _export_storage_state(ctx, cookie_out)
+            snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
-        except Exception as exc:
-            result["message"] = str(exc)
+
+        submit_btn.click(timeout=10000)
+
+        new_post_id = None
+        for _ in range(20):
+            page.wait_for_timeout(1000)
+            after_ids = _collect_post_ids(page)
+            for pid in after_ids:
+                if pid not in before_ids:
+                    new_post_id = pid
+                    break
+            if new_post_id:
+                break
+
+        if not new_post_id:
+            page.goto(posts_url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(3000)
+            after_ids = _collect_post_ids(page)
+            for pid in after_ids:
+                if pid not in before_ids:
+                    new_post_id = pid
+                    break
+
+        _export_storage_state(ctx, cookie_out)
+        result["status"] = "SUCCESS"
+        result["post_id"] = new_post_id
+        result["post_url"] = f"https://www.youtube.com/post/{new_post_id}" if new_post_id else posts_url
+        result["published_at"] = datetime.now(timezone.utc).isoformat()
+        # Persist early receipt before polling/posting self-comment
+        snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        self_comment_text = str(payload.get("self_comment") or "").strip()
+        if self_comment_text and new_post_id:
+            try:
+                import self_comment as _self_comment
+
+                comment_res = _self_comment.post_youtube_self_comment(
+                    page,
+                    result["post_url"],
+                    self_comment_text,
+                    source=str(payload.get("self_comment_source") or "auto_generated"),
+                    max_wait_seconds=int(payload.get("comment_timeout", 300)),
+                )
+            except Exception as comment_exc:
+                comment_res = {
+                    "status": "FAILED",
+                    "post_url": result["post_url"],
+                    "comment": self_comment_text,
+                    "message": str(comment_exc),
+                }
+            result["self_comment"] = comment_res
             snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            print(f"ERROR: YouTube post publish failed: {exc}", file=sys.stderr)
-            return 1
-        finally:
-            ctx.close()
+
+        print(f"Saved YouTube post record: {snap_path}")
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        result["message"] = str(exc)
+        snap_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"ERROR: YouTube post publish failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        _close_persistent_browser_bounded(pw, ctx, profile_dir)
 
 
 def _needs_patchright_delegation() -> bool:

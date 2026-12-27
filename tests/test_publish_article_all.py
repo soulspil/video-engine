@@ -178,6 +178,30 @@ class TestRunPlatformReceiptCleanup(unittest.TestCase):
             self.assertEqual(res_fail["snapshot"], str(root / "baijiahao-article-1115.json"))
             self.assertTrue((root / "baijiahao-article-1115.json").is_file())
 
+    def test_unified_article_receipt_feeds_post_self_comment(self):
+        import post_self_comment
+        from publish_article_all import write_unified_article_receipt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            md_path = root / "article-0930.md"
+            md_path.write_text("# 测试标题\n\n正文\n", encoding="utf-8")
+            summary = {
+                "status": "SUCCESS",
+                "platforms": {
+                    "toutiao": {"status": "SUCCESS", "pgc_id": "7723421784044864034", "url": "https://mp.toutiao.com/articles"},
+                    "youtube": {"status": "SUCCESS", "post_url": "https://www.youtube.com/post/UgkxTest123"},
+                    "baijiahao": {"status": "SUCCESS", "url": "https://baijiahao.baidu.com/s?id=123456"},
+                },
+            }
+            receipt_path = write_unified_article_receipt(md_path, summary)
+            self.assertEqual(receipt_path, root / "article-0930.receipt.json")
+            self.assertTrue(receipt_path.is_file())
+            targets = post_self_comment._read_receipt_targets(md_path)
+            self.assertEqual(targets["pgc_id"], "7723421784044864034")
+            self.assertEqual(targets["post_url"], "https://www.youtube.com/post/UgkxTest123")
+            self.assertEqual(targets["baijiahao_url"], "https://baijiahao.baidu.com/s?id=123456")
+
 
 class TestDouyinShortTitleIsolation(unittest.TestCase):
     def test_douyin_auto_shortens_long_h1_at_publish_time(self):

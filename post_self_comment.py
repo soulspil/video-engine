@@ -60,42 +60,60 @@ def _extract_h1_title(md_path: Path) -> str:
 
 
 def _read_receipt_targets(md_path: Path) -> dict[str, str]:
-    """Best-effort lookup of pgc_id, post_url, and baijiahao_url from sibling receipt JSON files."""
+    """Lookup pgc_id, post_url, and baijiahao_url from unified article-{HHMM}.receipt.json, then legacy snapshots."""
     found: dict[str, str] = {}
-    tt_receipt = md_path.parent / f"toutiao-synced-{md_path.stem}.json"
-    if tt_receipt.is_file():
+    unified = md_path.with_suffix(".receipt.json")
+    if unified.is_file():
         try:
-            data = json.loads(tt_receipt.read_text(encoding="utf-8"))
-            fin = data.get("finalize") if isinstance(data, dict) else None
-            pgc_id = ""
-            if isinstance(fin, dict) and fin.get("pgc_id"):
-                pgc_id = str(fin["pgc_id"])
-            elif isinstance(data, dict) and data.get("pgc_id"):
-                pgc_id = str(data["pgc_id"])
-            if pgc_id:
-                found["pgc_id"] = extract_pgc_id(pgc_id)
-        except Exception:
-            pass
-
-    yt_receipt = md_path.parent / f"youtube-post-{md_path.stem}.json"
-    if yt_receipt.is_file():
-        try:
-            data = json.loads(yt_receipt.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("post_url"):
-                found["post_url"] = str(data["post_url"]).strip()
-        except Exception:
-            pass
-
-    bjh_receipt = md_path.parent / f"baijiahao-{md_path.stem}.json"
-    if bjh_receipt.is_file():
-        try:
-            data = json.loads(bjh_receipt.read_text(encoding="utf-8"))
+            data = json.loads(unified.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                url = str(data.get("url") or "")
-                if "baijiahao.baidu.com/s?id=" in url:
-                    found["baijiahao_url"] = url.strip()
+                if data.get("pgc_id"):
+                    found["pgc_id"] = extract_pgc_id(str(data["pgc_id"]))
+                if data.get("post_url"):
+                    found["post_url"] = str(data["post_url"]).strip()
+                bjh_u = str(data.get("baijiahao_url") or "")
+                if "baijiahao.baidu.com/s?id=" in bjh_u:
+                    found["baijiahao_url"] = bjh_u.strip()
         except Exception:
             pass
+
+    if "pgc_id" not in found:
+        tt_receipt = md_path.parent / f"toutiao-synced-{md_path.stem}.json"
+        if tt_receipt.is_file():
+            try:
+                data = json.loads(tt_receipt.read_text(encoding="utf-8"))
+                fin = data.get("finalize") if isinstance(data, dict) else None
+                pgc_id = ""
+                if isinstance(fin, dict) and fin.get("pgc_id"):
+                    pgc_id = str(fin["pgc_id"])
+                elif isinstance(data, dict) and data.get("pgc_id"):
+                    pgc_id = str(data["pgc_id"])
+                if pgc_id:
+                    found["pgc_id"] = extract_pgc_id(pgc_id)
+            except Exception:
+                pass
+
+    if "post_url" not in found:
+        yt_receipt = md_path.parent / f"youtube-post-{md_path.stem}.json"
+        if yt_receipt.is_file():
+            try:
+                data = json.loads(yt_receipt.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("post_url"):
+                    found["post_url"] = str(data["post_url"]).strip()
+            except Exception:
+                pass
+
+    if "baijiahao_url" not in found:
+        bjh_receipt = md_path.parent / f"baijiahao-{md_path.stem}.json"
+        if bjh_receipt.is_file():
+            try:
+                data = json.loads(bjh_receipt.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    url = str(data.get("url") or "")
+                    if "baijiahao.baidu.com/s?id=" in url:
+                        found["baijiahao_url"] = url.strip()
+            except Exception:
+                pass
     return found
 
 

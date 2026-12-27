@@ -143,6 +143,37 @@ class TestPublishVideoAll(unittest.TestCase):
             self.assertEqual(res["exit_code"], 2)
             self.assertIn("login", res.get("login_cmd", ""))
 
+    def test_finalize_video_md_backfills_topic_track_before_cleanup(self) -> None:
+        import finalize_video_md
+        import topic_dedup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video_1930 = root / "video-1930.mp4"
+            md_1930 = root / "video-1930.md"
+            topic_1930 = root / "topic-1930.md"
+            video_1930.write_bytes(b"mp4")
+            md_1930.write_text(
+                "# 多平台发布清单\n\n"
+                "- **本期 BGM 记录**：`02.mp3`\n"
+                "- **下期埋钩待填**：无\n",
+                encoding="utf-8",
+            )
+            topic_1930.write_text(
+                "# 选题立项卡\n- **📌 选题类型**：池1C AI 反常识翻车与实用冷知识（晚场 AI）\n",
+                encoding="utf-8",
+            )
+            finalize_video_md.update_video_md(
+                md_1930,
+                video_1930,
+                {"duration_s": 42.0, "frames": 1260, "lufs": -14.5, "tp_db": -1.3, "lra_lu": 2.1},
+                stage5b_status="PASS",
+            )
+            pva.cleanup_slot_intermediates(video_1930, "1930", {}, keep_receipts=False, engine_dir=root / "engine")
+            self.assertFalse(topic_1930.exists())
+            parsed_track = topic_dedup.extract_track_from_text(md_1930.read_text(encoding="utf-8"))
+            self.assertIn("池1C", parsed_track)
+
 
 if __name__ == "__main__":
     unittest.main()

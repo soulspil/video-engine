@@ -10,6 +10,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 try:
@@ -908,6 +910,34 @@ def _finalize_open_editor_page(
     }
 
 
+def _close_persistent_browser_bounded(pw, ctx, profile_dir: Path, timeout_sec: float = 6.0) -> None:
+    """Close Playwright persistent context with a bounded timeout so Chrome hang never stalls Phase 5 for 600s."""
+    def _do_close() -> None:
+        if ctx is not None:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+        if pw is not None:
+            try:
+                pw.stop()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_do_close, daemon=True)
+    t.start()
+    t.join(timeout=timeout_sec)
+    if t.is_alive():
+        pattern = f"--user-data-dir={profile_dir}"
+        try:
+            subprocess.run(["pkill", "-TERM", "-f", pattern], capture_output=True, timeout=5)
+            time.sleep(0.8)
+            subprocess.run(["pkill", "-KILL", "-f", pattern], capture_output=True, timeout=5)
+        except Exception:
+            pass
+        t.join(timeout=2.0)
+
+
 def _open_authorized_editor(
     p,
     target_url: str,
@@ -1004,43 +1034,44 @@ def finalize_draft(
             "message": f"未找到头条 Playwright 登录态目录：{profile_dir}，请先运行 --login 扫码登录一次。",
         }
 
-    with sync_playwright() as p:
+    p = sync_playwright().start()
+    ctx = None
+    try:
         ctx, page = _open_authorized_editor(p, draft_url, profile_dir, headless)
-        try:
-            if "/auth/" in page.url or "login" in page.url.lower():
-                return {
-                    "status": "LOGIN_REQUIRED",
-                    "url": page.url,
-                    "message": "头条登录态已过期或未登录，请运行 --login 重新扫码登录。",
-                }
+        if "/auth/" in page.url or "login" in page.url.lower():
+            return {
+                "status": "LOGIN_REQUIRED",
+                "url": page.url,
+                "message": "头条登录态已过期或未登录，请运行 --login 重新扫码登录。",
+            }
 
-            api_records = _attach_publish_api_tracker(page)
-            _dismiss_overlays(page)
-            page.wait_for_selector('[contenteditable="true"]', timeout=15000)
-            page.wait_for_timeout(1000)
-            result = _finalize_open_editor_page(
-                page=page,
-                cover_paths=cover_paths,
-                settle_seconds=settle_seconds,
-                publish=publish,
-                screenshot_path=screenshot_path,
-                api_records=api_records,
-            )
-            _write_early_receipt(receipt_path, result)
-            _maybe_post_self_comment(
-                page,
-                result,
-                publish=publish,
-                self_comment=self_comment,
-                self_comment_source=self_comment_source,
-                comment_timeout=comment_timeout,
-                comment_poll_interval=comment_poll_interval,
-                receipt_path=receipt_path,
-                fallback_url=draft_url,
-            )
-            return result
-        finally:
-            ctx.close()
+        api_records = _attach_publish_api_tracker(page)
+        _dismiss_overlays(page)
+        page.wait_for_selector('[contenteditable="true"]', timeout=15000)
+        page.wait_for_timeout(1000)
+        result = _finalize_open_editor_page(
+            page=page,
+            cover_paths=cover_paths,
+            settle_seconds=settle_seconds,
+            publish=publish,
+            screenshot_path=screenshot_path,
+            api_records=api_records,
+        )
+        _write_early_receipt(receipt_path, result)
+        _maybe_post_self_comment(
+            page,
+            result,
+            publish=publish,
+            self_comment=self_comment,
+            self_comment_source=self_comment_source,
+            comment_timeout=comment_timeout,
+            comment_poll_interval=comment_poll_interval,
+            receipt_path=receipt_path,
+            fallback_url=draft_url,
+        )
+        return result
+    finally:
+        _close_persistent_browser_bounded(p, ctx, profile_dir)
 
 
 def publish_from_markdown(
@@ -1068,77 +1099,78 @@ def publish_from_markdown(
     md_text = md_path.read_text(encoding="utf-8")
     segments = _markdown_to_editor_segments(md_text, md_path.parent)
 
-    with sync_playwright() as p:
+    p = sync_playwright().start()
+    ctx = None
+    try:
         ctx, page = _open_authorized_editor(p, PUBLISH_URL, profile_dir, headless)
-        try:
-            if "/auth/" in page.url or "login" in page.url.lower():
-                return {
-                    "status": "LOGIN_REQUIRED",
-                    "url": page.url,
-                    "message": "头条登录态已过期或未登录，请运行 --login 重新扫码登录。",
-                }
+        if "/auth/" in page.url or "login" in page.url.lower():
+            return {
+                "status": "LOGIN_REQUIRED",
+                "url": page.url,
+                "message": "头条登录态已过期或未登录，请运行 --login 重新扫码登录。",
+            }
 
-            api_records = _attach_publish_api_tracker(page)
-            _dismiss_overlays(page)
-            page.wait_for_selector("div.ProseMirror", timeout=15000)
-            page.wait_for_timeout(1000)
+        api_records = _attach_publish_api_tracker(page)
+        _dismiss_overlays(page)
+        page.wait_for_selector("div.ProseMirror", timeout=15000)
+        page.wait_for_timeout(1000)
 
-            fitted_title = _fit_toutiao_title(title, limit=30)
-            title_box = page.locator('textarea[placeholder*="请输入文章标题"]').first
-            title_box.click(timeout=5000)
-            title_box.fill(fitted_title)
-            # Trigger real keyboard events so React/bdms register natural input activity
-            page.keyboard.press("End")
-            page.keyboard.type(" ")
-            page.keyboard.press("Backspace")
-            page.wait_for_timeout(500)
+        fitted_title = _fit_toutiao_title(title, limit=30)
+        title_box = page.locator('textarea[placeholder*="请输入文章标题"]').first
+        title_box.click(timeout=5000)
+        title_box.fill(fitted_title)
+        # Trigger real keyboard events so React/bdms register natural input activity
+        page.keyboard.press("End")
+        page.keyboard.type(" ")
+        page.keyboard.press("Backspace")
+        page.wait_for_timeout(500)
 
-            page.locator("div.ProseMirror").first.click(timeout=5000)
-            page.wait_for_timeout(300)
+        page.locator("div.ProseMirror").first.click(timeout=5000)
+        page.wait_for_timeout(300)
 
-            uploaded_images = 0
-            for kind, payload in segments:
-                if kind == "html":
-                    _paste_html_chunk(page, payload)
-                elif kind == "image":
-                    if "\n" in payload:
-                        img_str, caption = payload.split("\n", 1)
-                    else:
-                        img_str, caption = payload, ""
-                    if _insert_editor_image(page, Path(img_str), caption=caption):
-                        uploaded_images += 1
-                    else:
-                        return {
-                            "status": "IMAGE_UPLOAD_FAILED",
-                            "url": page.url,
-                            "message": f"正文图片上传失败：{img_str}",
-                        }
+        uploaded_images = 0
+        for kind, payload in segments:
+            if kind == "html":
+                _paste_html_chunk(page, payload)
+            elif kind == "image":
+                if "\n" in payload:
+                    img_str, caption = payload.split("\n", 1)
+                else:
+                    img_str, caption = payload, ""
+                if _insert_editor_image(page, Path(img_str), caption=caption):
+                    uploaded_images += 1
+                else:
+                    return {
+                        "status": "IMAGE_UPLOAD_FAILED",
+                        "url": page.url,
+                        "message": f"正文图片上传失败：{img_str}",
+                    }
 
-            page.wait_for_timeout(1500)
-            result = _finalize_open_editor_page(
-                page=page,
-                cover_paths=cover_paths,
-                settle_seconds=settle_seconds,
-                publish=publish,
-                screenshot_path=screenshot_path,
-                api_records=api_records,
-            )
-            result["uploaded_body_images"] = uploaded_images
-            result["mode"] = "playwright_direct"
-            _write_early_receipt(receipt_path, result)
-            _maybe_post_self_comment(
-                page,
-                result,
-                publish=publish,
-                self_comment=self_comment,
-                self_comment_source=self_comment_source,
-                comment_timeout=comment_timeout,
-                comment_poll_interval=comment_poll_interval,
-                receipt_path=receipt_path,
-            )
-            return result
-        finally:
-            ctx.close()
+        page.wait_for_timeout(1500)
+        result = _finalize_open_editor_page(
+            page=page,
+            cover_paths=cover_paths,
+            settle_seconds=settle_seconds,
+            publish=publish,
+            screenshot_path=screenshot_path,
+            api_records=api_records,
+        )
+        result["uploaded_body_images"] = uploaded_images
+        result["mode"] = "playwright_direct"
+        _write_early_receipt(receipt_path, result)
+        _maybe_post_self_comment(
+            page,
+            result,
+            publish=publish,
+            self_comment=self_comment,
+            self_comment_source=self_comment_source,
+            comment_timeout=comment_timeout,
+            comment_poll_interval=comment_poll_interval,
+            receipt_path=receipt_path,
+        )
+        return result
+    finally:
+        _close_persistent_browser_bounded(p, ctx, profile_dir)
 
 
 def main() -> int:

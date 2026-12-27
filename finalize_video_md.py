@@ -88,12 +88,43 @@ def probe_video_metrics(video_path: Path) -> dict[str, float | int | None]:
     }
 
 
+def _extract_track_safe(text: str) -> str:
+    try:
+        from topic_dedup import extract_track_from_text
+
+        return extract_track_from_text(text)
+    except Exception:
+        m = re.search(r"(?:选题赛道|选题类型|所属池别|赛道)[^\n]*?[：:]\s*(.+)", text)
+        if not m:
+            return ""
+        raw = re.sub(r"[`*]", "", m.group(1)).strip()
+        return re.split(r"[（(]", raw, maxsplit=1)[0].strip()[:36]
+
+
+def _resolve_topic_track(video_path: Path, md_text: str) -> str:
+    if re.search(r"-\s*\*\*(?:选题赛道|选题类型|所属池别)\*\*", md_text):
+        return ""
+    m = re.search(r"-(\d{4})$", video_path.stem)
+    cands = [video_path.parent / f"topic-{m.group(1)}.md"] if m else []
+    cands.append(video_path.parent / "topic.md")
+    for cand in cands:
+        if cand.is_file():
+            try:
+                found = _extract_track_safe(cand.read_text(encoding="utf-8"))
+                if found:
+                    return found
+            except Exception:
+                pass
+    return ""
+
+
 def update_video_md(
     md_path: Path,
     video_path: Path,
     metrics: dict[str, float | int | None],
     stage5b_status: str = "PASS",
     captions_mounted: bool | None = None,
+    track: str | None = None,
 ) -> str:
     text = md_path.read_text(encoding="utf-8")
     stem = video_path.stem
@@ -146,6 +177,15 @@ def update_video_md(
             f"已自动挂载 `{srt_path.name}`",
             text,
         )
+
+    # 7. Backfill topic track before Stage 7 deletes topic-{HHMM}.md
+    resolved_track = (track or "").strip() if track is not None else _resolve_topic_track(video_path, text)
+    if resolved_track and not re.search(r"-\s*\*\*(?:选题赛道|选题类型|所属池别)\*\*", text):
+        track_line = f"- **选题赛道**：{resolved_track}"
+        if re.search(r"^- \*\*下期埋钩待填\*\*", text, flags=re.M):
+            text = re.sub(r"^(- \*\*下期埋钩待填\*\*)", f"{track_line}\n\\1", text, count=1, flags=re.M)
+        elif re.search(r"^- \*\*本期 BGM 记录\*\*[^\n]*$", text, flags=re.M):
+            text = re.sub(r"^(- \*\*本期 BGM 记录\*\*[^\n]*)$", f"\\1\n{track_line}", text, count=1, flags=re.M)
 
     md_path.write_text(text, encoding="utf-8")
     return text

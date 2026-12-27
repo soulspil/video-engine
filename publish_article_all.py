@@ -551,6 +551,41 @@ def _run_platform(
     return out
 
 
+def write_unified_article_receipt(md_path: Path, summary: dict[str, Any]) -> Path:
+    """Persist a single compact article-{HHMM}.receipt.json so post_self_comment.py keeps IDs/URLs."""
+    platforms = summary.get("platforms") if isinstance(summary.get("platforms"), dict) else {}
+    tt = platforms.get("toutiao") if isinstance(platforms.get("toutiao"), dict) else {}
+    tt_fin = tt.get("finalize") if isinstance(tt.get("finalize"), dict) else {}
+    yt = platforms.get("youtube") if isinstance(platforms.get("youtube"), dict) else {}
+    bjh = platforms.get("baijiahao") if isinstance(platforms.get("baijiahao"), dict) else {}
+
+    pgc_id = str(tt.get("pgc_id") or tt_fin.get("pgc_id") or "").strip()
+    toutiao_url = str(tt.get("url") or tt_fin.get("url") or "").strip()
+    post_url = str(yt.get("post_url") or yt.get("url") or "").strip()
+    baijiahao_url = str(bjh.get("url") or "").strip()
+
+    receipt_path = md_path.with_suffix(".receipt.json")
+    payload = {
+        "md": str(md_path),
+        "status": summary.get("status"),
+        "pgc_id": pgc_id,
+        "toutiao_url": toutiao_url,
+        "post_url": post_url,
+        "baijiahao_url": baijiahao_url,
+        "platforms": {
+            name: {
+                k: v
+                for k, v in pdata.items()
+                if k in ("status", "pgc_id", "post_url", "url", "title", "card_count")
+            }
+            for name, pdata in platforms.items()
+            if isinstance(pdata, dict)
+        },
+    }
+    receipt_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return receipt_path
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run lint, self-contained HTML export, and parallel 5-platform publishing."
@@ -558,7 +593,7 @@ def main() -> int:
     parser.add_argument("--md", type=Path, default=None, help="Target article-{HHMM}.md path.")
     parser.add_argument("--html", type=Path, default=None, help="Source HTML file (e.g. index.html) to convert to Markdown and publish.")
     parser.add_argument("--promote-from", type=Path, default=None, help="Optional draft-{HHMM}.md to move to --md.")
-    parser.add_argument("--douyin-title", default="", help="Optional <=30-char title override for Douyin.")
+    parser.add_argument("--douyin-title", default="", help="Optional <=20-char title override for Douyin Note (or <=30-char for long article).")
     parser.add_argument("--toutiao-title", default="", help="Optional <=30-char title override for Toutiao.")
     parser.add_argument("--tags", default="", help="Optional comma-separated tags appended when converting --html.")
     parser.add_argument("--skip-lint", action="store_true", help="Skip script_lint.py check.")
@@ -698,6 +733,9 @@ def main() -> int:
         summary["platforms"] = {name: results[name] for name, _, _ in selected if name in results}
         codes = [r.get("exit_code", 1) for r in summary["platforms"].values()]
         summary["status"] = "SUCCESS" if all(c == 0 for c in codes) else ("PARTIAL_OR_LOGIN_REQUIRED" if any(c == 0 for c in codes) else "FAILED")
+        if not args.dry_run and any(c == 0 for c in codes):
+            receipt_path = write_unified_article_receipt(md_path, summary)
+            summary["receipt"] = str(receipt_path)
         print(json.dumps(summary, ensure_ascii=False, indent=2))
 
         if all(c == 0 for c in codes):
