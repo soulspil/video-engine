@@ -103,6 +103,7 @@ class TestXiaohongshuPublisher(unittest.TestCase):
             )
             data = json.loads(proc.stdout)
             self.assertTrue(data["dry_run"])
+            self.assertEqual(data["mode"], "draft_only")
             self.assertEqual(data["platform"], "xiaohongshu")
             self.assertEqual(data["card_count"], 1)
 
@@ -120,6 +121,47 @@ class TestXiaohongshuPublisher(unittest.TestCase):
                 ):
                     rc = pub_xhs.main()
                     self.assertEqual(rc, 2)
+
+    def test_live_run_saves_draft_instead_of_publishing(self) -> None:
+        fixture = ENGINE / "tests" / "fixtures" / "article" / "2026-11-20" / "article-1200.md"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cards_dir = Path(tmpdir) / "cards"
+            cards_dir.mkdir()
+            (cards_dir / "01-cover.png").write_bytes(MINIMAL_PNG)
+            captured: dict[str, object] = {}
+
+            def _fake_delegate(payload: dict, timeout: int | None) -> int:
+                captured["payload"] = payload
+                captured["timeout"] = timeout
+                return 0
+
+            with patch.object(pub_xhs, "check_account_cookie", return_value=(True, "valid")):
+                with patch.object(pub_xhs, "_needs_patchright_delegation", return_value=True):
+                    with patch.object(pub_xhs, "_delegate_to_sau_worker", side_effect=_fake_delegate):
+                        with patch.object(
+                            sys,
+                            "argv",
+                            [
+                                "publish_xiaohongshu_article.py",
+                                "--md",
+                                str(fixture),
+                                "--cards-dir",
+                                str(cards_dir),
+                                "--timeout",
+                                "120",
+                            ],
+                        ):
+                            rc = pub_xhs.main()
+
+            self.assertEqual(rc, 0)
+            payload = captured["payload"]
+            self.assertIsInstance(payload, dict)
+            assert isinstance(payload, dict)
+            self.assertEqual(payload["action"], "save_draft")
+            self.assertEqual(payload["card_count"], 1)
+            self.assertNotIn("upload-note", json.dumps(payload))
+            self.assertEqual(captured["timeout"], 120)
+            self.assertIn("xiaohongshu-playwright", str(payload["profile_dir"]))
 
 
 if __name__ == "__main__":
