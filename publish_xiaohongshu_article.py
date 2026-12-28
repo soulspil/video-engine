@@ -230,6 +230,16 @@ def parse_article_for_xhs(
     }
 
 
+def receipt_path_for(md_path: Path) -> Path:
+    return md_path.parent / f"xiaohongshu-{md_path.stem}.json"
+
+
+def delete_receipt(md_path: Path) -> Path:
+    snap_path = receipt_path_for(md_path)
+    snap_path.unlink(missing_ok=True)
+    return snap_path
+
+
 def cookie_file_for(account: str) -> Path:
     return SAU_DIR / "cookies" / f"xiaohongshu_{account}.json"
 
@@ -596,6 +606,7 @@ def main() -> int:
     parser.add_argument("--login", action="store_true", help="Run Xiaohongshu QR login flow via `sau`")
     parser.add_argument("--check", action="store_true", help="Check Xiaohongshu cookie validity (0=valid, 2=login required)")
     parser.add_argument("--open-drafts", action="store_true", help="Open the persistent draft browser for manual review/publish")
+    parser.add_argument("--delete-receipt", action="store_true", help="Delete xiaohongshu-*.json receipt after the note has been published")
     parser.add_argument("--account", default=DEFAULT_ACCOUNT, help=f"Xiaohongshu account alias (default: {DEFAULT_ACCOUNT})")
     parser.add_argument("--title", default="", help="Override Xiaohongshu note title (<=20 chars)")
     parser.add_argument("--note", default="", help="Override Xiaohongshu plain-text note body")
@@ -622,6 +633,20 @@ def main() -> int:
 
     if args.login:
         return _run_login(args.account, headless=False)
+
+    if args.delete_receipt:
+        if not args.md:
+            print("ERROR: --md is required with --delete-receipt.", file=sys.stderr)
+            return 1
+        md_path = args.md.expanduser().resolve()
+        snap_path = delete_receipt(md_path)
+        print(json.dumps({
+            "platform": "xiaohongshu",
+            "status": "RECEIPT_DELETED",
+            "md": str(md_path),
+            "receipt": str(snap_path),
+        }, ensure_ascii=False))
+        return 0
 
     if args.check:
         ok, out = check_account_cookie(args.account)
@@ -690,7 +715,7 @@ def main() -> int:
             max_cards=args.max_cards,
         )
 
-    snap_path = md_path.parent / f"xiaohongshu-{md_path.stem}.json"
+    snap_path = receipt_path_for(md_path)
 
     if args.dry_run:
         preview = {

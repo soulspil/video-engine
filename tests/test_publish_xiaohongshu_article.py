@@ -124,6 +124,21 @@ class TestXiaohongshuPublisher(unittest.TestCase):
                     rc = pub_xhs.main()
                     self.assertEqual(rc, 2)
 
+    def test_delete_receipt_after_publish(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            md_path = Path(tmpdir) / "article-0930.md"
+            md_path.write_text("# title\n", encoding="utf-8")
+            receipt = pub_xhs.receipt_path_for(md_path)
+            receipt.write_text("{}", encoding="utf-8")
+            with patch.object(
+                sys,
+                "argv",
+                ["publish_xiaohongshu_article.py", "--md", str(md_path), "--delete-receipt"],
+            ):
+                rc = pub_xhs.main()
+            self.assertEqual(rc, 0)
+            self.assertFalse(receipt.exists())
+
     def test_live_run_saves_draft_instead_of_publishing(self) -> None:
         fixture = ENGINE / "tests" / "fixtures" / "article" / "2026-11-20" / "article-1200.md"
         with tempfile.TemporaryDirectory() as tmpdir:

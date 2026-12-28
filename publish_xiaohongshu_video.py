@@ -307,6 +307,7 @@ def main() -> int:
     parser.add_argument("--login", action="store_true", help="Run Xiaohongshu QR login flow via `sau`")
     parser.add_argument("--check", action="store_true", help="Check Xiaohongshu cookie validity (0=valid, 2=login required)")
     parser.add_argument("--open-drafts", action="store_true", help="Open the persistent draft browser for manual review/publish")
+    parser.add_argument("--delete-receipt", action="store_true", help="Delete xiaohongshu-*.json receipt after the video has been published")
     parser.add_argument("--account", default=DEFAULT_ACCOUNT, help=f"Xiaohongshu account alias (default: {DEFAULT_ACCOUNT})")
     parser.add_argument("--title", default="", help="Override Xiaohongshu video title (<=20 chars)")
     parser.add_argument("--desc", default="", help="Override Xiaohongshu video description")
@@ -330,6 +331,24 @@ def main() -> int:
 
     if args.login:
         return xhs._run_login(args.account, headless=False)
+
+    if args.delete_receipt:
+        try:
+            md_path, _video_path = resolve_video_and_md(args.md, args.video)
+        except FileNotFoundError:
+            if not args.md:
+                print("ERROR: --md or --video is required with --delete-receipt.", file=sys.stderr)
+                return 1
+            md_path = args.md.expanduser().resolve()
+        snap_path = xhs.delete_receipt(md_path)
+        print(json.dumps({
+            "platform": "xiaohongshu",
+            "kind": "video",
+            "status": "RECEIPT_DELETED",
+            "md": str(md_path),
+            "receipt": str(snap_path),
+        }, ensure_ascii=False))
+        return 0
 
     if args.check:
         ok, out = xhs.check_account_cookie(args.account)
