@@ -214,12 +214,19 @@ def parse_article_for_xhs(
                 head = joined[:budget].strip()
             note_text = f"{head}\n{suffix}".strip()
 
+    headings = [
+        _strip_inline_plain(m.group(1))
+        for line in lines
+        if (m := re.match(r"^#{2,4}\s+(.+)$", line.strip()))
+    ]
+    from render_xhs_cards import expand_xhs_tags
+
     title = trim_xhs_title(title_override or raw_title, MAX_TITLE_CHARS)
     return {
         "title": title,
         "full_title": raw_title,
         "note": note_text[:MAX_NOTE_CHARS],
-        "tags": tags[:MAX_TAGS],
+        "tags": expand_xhs_tags(tags, title=raw_title, headings=headings, limit=MAX_TAGS),
     }
 
 

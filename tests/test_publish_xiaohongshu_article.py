@@ -65,7 +65,9 @@ class TestXiaohongshuPublisher(unittest.TestCase):
             meta = pub_xhs.parse_article_for_xhs(md_path)
             self.assertLessEqual(len(meta["title"]), 20)
             self.assertLessEqual(len(meta["note"]), pub_xhs.MAX_NOTE_CHARS)
-            self.assertEqual(meta["tags"], ["AI实用派", "表格公式", "报销技巧", "办公提效"])
+            self.assertEqual(meta["tags"][:4], ["AI实用派", "表格公式", "报销技巧", "办公提效"])
+            self.assertEqual(len(meta["tags"]), pub_xhs.MAX_TAGS)
+            self.assertEqual(len(set(meta["tags"])), len(meta["tags"]))
             self.assertNotIn("![对比图]", meta["note"])
             self.assertNotIn("▲ 输入小票原图", meta["note"])
 

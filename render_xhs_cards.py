@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import io
 import json
 import mimetypes
 import re
@@ -13,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 CARD_VIEWPORT_W = 621
@@ -79,9 +81,121 @@ def _format_inline_html(text: str) -> str:
     return escaped
 
 
+MAX_XHS_TAGS = 10
+FIGURE_MAX_HEIGHT_PX = 420
+_AI_TAG_FALLBACKS = ("AI工具", "效率工具", "科技科普", "办公效率", "人工智能应用")
+_DIGIT_TAG_FALLBACKS = ("数码技巧", "实用技巧", "生活技巧", "科技科普", "办公效率")
+_GENERIC_TAG_FALLBACKS = ("实用技巧", "干货分享", "效率提升", "避坑指南")
+
+
+def _compact_tag_token(text: str) -> str:
+    cleaned = _strip_inline_plain(text)
+    cleaned = re.sub(r"[#＃]", "", cleaned)
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", "", cleaned)
+    return cleaned.strip()
+
+
+def _tag_candidates_from_text(text: str) -> list[str]:
+    raw = _strip_inline_plain(text)
+    parts = re.split(r"[，。？?！!：:、/]+", raw)
+    out: list[str] = []
+    for part in parts:
+        token = _compact_tag_token(part)
+        if 2 <= len(token) <= 8:
+            out.append(token)
+    whole = _compact_tag_token(raw)
+    if 2 <= len(whole) <= 8:
+        out.append(whole)
+    return out
+
+
+def expand_xhs_tags(
+    base_tags: list[str],
+    title: str = "",
+    headings: list[str] | None = None,
+    limit: int = MAX_XHS_TAGS,
+) -> list[str]:
+    """Keep article tags first, then pad to Xiaohongshu's 10-tag cap with relevant extras."""
+    seen: set[str] = set()
+    tags: list[str] = []
+
+    def _add(candidate: str) -> None:
+        token = _compact_tag_token(candidate)
+        if not token or token in seen or len(tags) >= limit:
+            return
+        seen.add(token)
+        tags.append(token)
+
+    for tag in base_tags:
+        _add(tag)
+    for heading in headings or []:
+        for candidate in _tag_candidates_from_text(heading):
+            _add(candidate)
+    for candidate in _tag_candidates_from_text(title):
+        _add(candidate)
+
+    joined = "".join(tags) + title
+    fallbacks = _AI_TAG_FALLBACKS if any(k in joined for k in ("AI", "提示词", "大模型", "效率")) else _DIGIT_TAG_FALLBACKS
+    for candidate in (*fallbacks, *_GENERIC_TAG_FALLBACKS):
+        _add(candidate)
+    return tags
+
+
+def _crop_uniform_border(img_path: Path, pad: int = 16, threshold: int = 18) -> bytes:
+    """Crop large near-uniform margins so infographic content fills the card."""
+    try:
+        with Image.open(img_path) as src:
+            image = src.convert("RGBA").copy()
+    except Exception:
+        return img_path.read_bytes()
+    width, height = image.size
+    pixels = image.load()
+    corners = (
+        pixels[0, 0],
+        pixels[width - 1, 0],
+        pixels[0, height - 1],
+        pixels[width - 1, height - 1],
+    )
+    bg = tuple(sum(channel[i] for channel in corners) // 4 for i in range(4))
+
+    def _is_fg(x: int, y: int) -> bool:
+        px = pixels[x, y]
+        return any(abs(px[i] - bg[i]) > threshold for i in range(3)) or px[3] < 250
+
+    min_x, min_y, max_x, max_y = width, height, -1, -1
+    step = 2 if width * height > 400_000 else 1
+    for y in range(0, height, step):
+        for x in range(0, width, step):
+            if _is_fg(x, y):
+                min_x = min(min_x, x)
+                min_y = min(min_y, y)
+                max_x = max(max_x, x)
+                max_y = max(max_y, y)
+    if max_x < 0:
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return buf.getvalue()
+
+    left = max(0, min_x - pad)
+    top = max(0, min_y - pad)
+    right = min(width, max_x + pad + 1)
+    bottom = min(height, max_y + pad + 1)
+    cropped_w = right - left
+    cropped_h = bottom - top
+    # Keep original if margins are already tight.
+    if cropped_w >= width * 0.92 and cropped_h >= height * 0.92:
+        return img_path.read_bytes()
+
+    cropped = image.crop((left, top, right, bottom))
+    buf = io.BytesIO()
+    cropped.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _image_to_data_uri(img_path: Path) -> str:
-    mime = mimetypes.guess_type(str(img_path))[0] or "image/png"
-    b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+    raw = _crop_uniform_border(img_path)
+    mime = "image/png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else (mimetypes.guess_type(str(img_path))[0] or "image/png")
+    b64 = base64.b64encode(raw).decode("ascii")
     return f"data:{mime};base64,{b64}"
 
 
@@ -103,6 +217,7 @@ def parse_markdown_blocks(md_path: Path) -> dict[str, Any]:
         title = md_path.stem
 
     tags: list[str] = []
+    headings: list[str] = []
     tags_line_idx = -1
     for idx in range(len(lines) - 1, -1, -1):
         stripped = lines[idx].strip()
@@ -218,6 +333,7 @@ def parse_markdown_blocks(md_path: Path) -> dict[str, Any]:
             _flush_list()
             _flush_quote()
             heading_txt = _strip_inline_plain(hm.group(2))
+            headings.append(heading_txt)
             blocks.append({"kind": "heading", "html": f'<h2 class="blk-h2">{html.escape(heading_txt)}</h2>'})
             continue
 
@@ -244,6 +360,7 @@ def parse_markdown_blocks(md_path: Path) -> dict[str, Any]:
     _flush_quote()
     _flush_code()
 
+    tags = expand_xhs_tags(tags, title=title, headings=headings)
     badge = "AI 实用派" if any(k in "".join(tags) + title for k in ("AI", "提示词", "大模型", "效率")) else "数码避坑 · 冷知识"
     if tags:
         badge = tags[0]
@@ -267,7 +384,7 @@ def _build_layout_html(parsed: dict[str, Any], theme: str, max_cards: int) -> st
     )
     subtitle_html = f'<p class="cover-sub">{html.escape(parsed["subtitle"])}</p>' if parsed["subtitle"] else ""
     blocks_json = json.dumps(parsed["blocks"], ensure_ascii=False)
-    tags_preview = " ".join(f"#{t}" for t in parsed["tags"][:4])
+    tags_preview = " ".join(f"#{t}" for t in parsed["tags"][:MAX_XHS_TAGS])
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -480,7 +597,7 @@ def _build_layout_html(parsed: dict[str, Any], theme: str, max_cards: int) -> st
   }}
   .blk-figure img {{
     width: 100%;
-    max-height: 245px;
+    max-height: {FIGURE_MAX_HEIGHT_PX}px;
     object-fit: contain;
     border-radius: 10px;
     display: block;
@@ -500,10 +617,22 @@ def _build_layout_html(parsed: dict[str, Any], theme: str, max_cards: int) -> st
     padding-top: 12px;
     margin-top: 10px;
     border-top: 1.5px solid {c["card_border"]};
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
     color: {c["muted"]};
     flex-shrink: 0;
+    gap: 10px;
+  }}
+  .card-footer span:first-child {{
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.35;
+    padding-right: 8px;
+  }}
+  .card-footer span:last-child {{
+    flex-shrink: 0;
+    white-space: nowrap;
   }}
   .cover-card .card-footer {{
     border-top: 1.5px solid rgba(255, 255, 255, 0.14);
@@ -528,7 +657,7 @@ def _build_layout_html(parsed: dict[str, Any], theme: str, max_cards: int) -> st
 window.__xhs_layout_done = false;
 (async function() {{
   const blocks = {blocks_json};
-  const maxContentH = 626; // Conservative safe height inside 828px card (header + footer + padding reserved)
+  const maxContentH = 600; // Leave room for a wrapping tag footer on the last card
   const maxContentCards = Math.max(1, {max_cards} - 1);
   const measureBox = document.getElementById("measure-box");
   const root = document.getElementById("cards-root");
