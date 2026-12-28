@@ -15,8 +15,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from render_xhs_cards import render_article_to_xhs_cards
-
 ENGINE_DIR = Path(__file__).resolve().parent
 SAU_DIR = ENGINE_DIR / "social-auto-upload"
 SAU_BIN = SAU_DIR / ".venv" / "bin" / "sau"
@@ -333,6 +331,17 @@ async def _page_needs_login(page: Any) -> bool:
         return False
 
 
+async def _dismiss_editor_overlays(page: Any) -> None:
+    for label in ("我知道了", "知道了", "暂不编辑"):
+        btn = page.get_by_role("button", name=label, exact=True).first
+        try:
+            if await btn.count() and await btn.is_visible():
+                await btn.click(timeout=2000)
+                await page.wait_for_timeout(400)
+        except Exception:
+            continue
+
+
 async def _read_draft_box_count(page: Any) -> int | None:
     try:
         text = await page.locator("body").inner_text(timeout=3000)
@@ -344,25 +353,46 @@ async def _read_draft_box_count(page: Any) -> int | None:
     return int(match.group(1))
 
 
-async def _click_save_draft(page: Any) -> dict[str, Any]:
-    host = page.locator("xhs-publish-btn").first
-    try:
-        await host.wait_for(state="attached", timeout=15000)
-    except Exception:
-        fallback = page.get_by_text("暂存离开", exact=True).first
-        if await fallback.count():
-            await fallback.click(timeout=5000)
-            return {"ok": True, "method": "text_fallback"}
-        return {"ok": False, "reason": "missing_host"}
+async def _click_visible_save_button(page: Any) -> dict[str, Any]:
+    candidates = [
+        page.get_by_role("button", name="暂存离开", exact=True),
+        page.locator('button:has-text("暂存离开")'),
+        page.get_by_text("暂存离开", exact=True),
+    ]
+    for locator in candidates:
+        target = locator.first
+        try:
+            if await target.count() and await target.is_visible():
+                text = (await target.inner_text()).strip()
+                if "发布" in text:
+                    continue
+                await target.click(timeout=5000)
+                return {"ok": True, "method": "visible_button", "saveText": text}
+        except Exception:
+            continue
+    return {"ok": False, "reason": "visible_save_button_missing"}
 
-    result: dict[str, Any] = {"ok": False, "reason": "save_eval_failed"}
-    for _ in range(20):
-        result = await page.evaluate(SAVE_DRAFT_JS)
-        if result.get("ok"):
-            return result
-        if result.get("reason") != "save_disabled":
-            break
-        await page.wait_for_timeout(500)
+
+async def _click_save_draft(page: Any) -> dict[str, Any]:
+    await _dismiss_editor_overlays(page)
+    host = page.locator("xhs-publish-btn").first
+    result: dict[str, Any] = {"ok": False, "reason": "missing_host"}
+    try:
+        await host.wait_for(state="attached", timeout=8000)
+        for _ in range(20):
+            result = await page.evaluate(SAVE_DRAFT_JS)
+            if result.get("ok"):
+                return result
+            if result.get("reason") != "save_disabled":
+                break
+            await page.wait_for_timeout(500)
+    except Exception:
+        result = {"ok": False, "reason": "missing_host"}
+
+    visible = await _click_visible_save_button(page)
+    if visible.get("ok"):
+        return visible
+    result["visible_fallback"] = visible
     return result
 
 
@@ -475,6 +505,7 @@ async def save_note_draft(payload: dict[str, Any]) -> int:
 
             title_container = page.locator('input[placeholder*="填写标题"]').first
             await title_container.wait_for(state="visible", timeout=60000)
+            await _dismiss_editor_overlays(page)
             await uploader.fill_meta(page)
 
             save_result = await _click_save_draft(page)
@@ -644,6 +675,8 @@ def main() -> int:
             "cards": cards,
         }
     else:
+        from render_xhs_cards import render_article_to_xhs_cards
+
         card_info = render_article_to_xhs_cards(
             md_path=md_path,
             theme=args.theme,
