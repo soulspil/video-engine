@@ -10,7 +10,7 @@
 - **Colab Pro 离线素材工厂**：`scripts/` 下的 `scan_static_bank_gaps.py`、`colab_refresh_assets.py`、`colab_batch_assets.py`、`colab_remote_worker.py`（基于 `FLUX.1-schnell` 生图与 `Wan2.1-T2V-1.3B` 生成 B-roll）、`upscale_image_bank.py`
 - **多平台视频与图文分发**：
   - X 直发（图文 Articles / 视频分片上传）：`x-publish/`（`python3 -m x_publish`）
-  - 视频上传：`upload_douyin.py`、`upload_bilibili.py`、`upload_baijiahao.py`、`upload_youtube.py`
+  - 视频上传：`upload_douyin.py`、`upload_bilibili.py`、`upload_baijiahao.py`、`upload_youtube.py`、`publish_xiaohongshu_video.py`（上传视频并暂存小红书草稿，不自动发布）
   - 图文 / 动态 / 社区帖：`publish_article_all.py`、`publish_toutiao.py`、`toutiao_finalize.py`、`publish_douyin_article.py`、`publish_baijiahao_article.py`、`publish_xiaohongshu_article.py`（渲染 3:4 卡片并暂存小红书草稿，不自动发布）、`publish_youtube_post.py`、`upload_bilibili_article.py`、`upload_bilibili_dynamic.py`、`export_article_html.py`
 
 ## 目录结构
