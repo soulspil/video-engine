@@ -31,6 +31,8 @@ export interface DarkCollageStageProps {
   iconSrc?: string | null;
   /** Accent highlight color */
   accentColor?: string;
+  /** Optional explicit highlight trigger timestamps (ms from scene start) per item */
+  stepTriggersMs?: readonly number[];
   /** Total frames for this scene */
   totalFrames: number;
   /** Optional image error callback */
@@ -82,6 +84,7 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
   dynamicRange,
   iconSrc,
   accentColor = COLORS.accentBlue,
+  stepTriggersMs,
   totalFrames,
   onIconError,
 }) => {
@@ -117,11 +120,34 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
           config: SPRING_HEAVY,
         });
 
-  const beatSpan = Math.max(16, Math.floor((totalFrames - 18) / Math.max(2, items.length + 1)));
-  const activeItemIdx = Math.min(
-    items.length - 1,
-    Math.max(0, Math.floor(Math.max(0, frame - 14) / beatSpan))
+  const hasExplicitTriggers =
+    Array.isArray(stepTriggersMs) && stepTriggersMs.length > 0;
+  const triggerFrames = useMemo(() => {
+    if (!hasExplicitTriggers || !stepTriggersMs) {
+      return [] as number[];
+    }
+    return stepTriggersMs.map((ms) => Math.max(0, Math.round((ms / 1000) * fps)));
+  }, [hasExplicitTriggers, stepTriggersMs, fps]);
+
+  const beatSpan = Math.max(
+    16,
+    Math.floor((totalFrames - 10) / Math.max(1, items.length))
   );
+  const activeItemIdx = useMemo(() => {
+    if (triggerFrames.length > 0) {
+      let chosen = 0;
+      for (let i = 0; i < Math.min(items.length, triggerFrames.length); i++) {
+        if (frame >= triggerFrames[i]) {
+          chosen = i;
+        }
+      }
+      return chosen;
+    }
+    return Math.min(
+      items.length - 1,
+      Math.max(0, Math.floor(Math.max(0, frame - 4) / beatSpan))
+    );
+  }, [triggerFrames, items.length, frame, beatSpan]);
 
   // Hand-drawn highlighter swoosh along the bottom masthead clipping
   const markStart = Math.max(18, Math.round(totalFrames * 0.34));
@@ -388,11 +414,18 @@ export const DarkCollageStage: React.FC<DarkCollageStageProps> = ({
             }}
           >
             {items.map((text, idx) => {
-              const itemStart = 12 + idx * beatSpan;
-              const landed = steppedFrame >= itemStart;
+              const itemStart =
+                triggerFrames.length > idx
+                  ? idx === 0
+                    ? Math.min(6, triggerFrames[0])
+                    : triggerFrames[idx]
+                  : idx === 0
+                    ? 4
+                    : idx * beatSpan;
+              const landed = frame >= itemStart;
               const itemSpring = landed
                 ? spring({
-                    frame: steppedFrame - itemStart,
+                    frame: Math.max(0, steppedFrame - itemStart),
                     fps,
                     config: { damping: 14, stiffness: 260, mass: 0.55 },
                   })

@@ -87,6 +87,8 @@ export interface VisualMetaphorProps {
   collageItems?: readonly string[];
   /** 可选暗黑定格剪报右上角印章标签（默认 "实测剪报"） */
   collageTag?: string;
+  /** 可选暗黑定格剪报条目高亮切换时间点（相对本幕起始 ms） */
+  stepTriggersMs?: readonly number[];
   /** 当前幕总帧数 */
   durationInFrames?: number;
   /** 音效时间戳数组 */
@@ -7322,6 +7324,7 @@ export const VisualMetaphor: React.FC<VisualMetaphorProps> = ({
   bgImagePath,
   collageItems,
   collageTag,
+  stepTriggersMs,
   durationInFrames: propDurationInFrames,
   soundEnabled = false,
 }) => {
@@ -7683,6 +7686,7 @@ export const VisualMetaphor: React.FC<VisualMetaphorProps> = ({
           metricLabel={metricLabel}
           collageItems={collageItems}
           collageTag={collageTag}
+          stepTriggersMs={stepTriggersMs}
           dynamicRange={dynamicRange}
           iconSrc={iconSrc}
           accentColor={accentColor}
