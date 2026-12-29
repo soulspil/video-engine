@@ -948,10 +948,10 @@ class Linter:
                     allowed_icons = {"cpu", "shield", "check", "alert", "zap", "code", "database", "sparkles", "lock"}
                     allowed_status = {"normal", "active", "alert", "success"}
                     df_nodes = tprops_raw.get("nodes")
-                    if not isinstance(df_nodes, list) or len(df_nodes) < 2 or len(df_nodes) > 4:
+                    if not isinstance(df_nodes, list) or len(df_nodes) == 0 or len(df_nodes) > 4:
                         self.error(
                             f"{prefix}.templateProps.nodes",
-                            "DiagramFlow 必须提供 2~4 个节点对象（含 label、可选 sublabel/icon/status）",
+                            "DiagramFlow 必须提供 1~4 个节点对象（推荐 2~4 个，含 label、可选 sublabel/icon/status）",
                         )
                     else:
                         for n_idx, node in enumerate(df_nodes):

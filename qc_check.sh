@@ -74,6 +74,35 @@ else
   echo "[OK] No mid-video silence >= 0.35s detected"
 fi
 
+# Dry-voice silence guard (prevents BGM from masking dead gaps inside voice_track.wav)
+VOICE_DIR="$(dirname "$VIDEO_PATH")"
+VOICE_BASE="$(basename "$VIDEO_PATH" .mp4)"
+VOICE_TAG="${VOICE_BASE#video-}"
+DRY_VOICE_WAV=""
+if [ -f "${VOICE_DIR}/audio-${VOICE_TAG}/voice_track.wav" ]; then
+  DRY_VOICE_WAV="${VOICE_DIR}/audio-${VOICE_TAG}/voice_track.wav"
+elif [ -f "${VOICE_DIR}/audio/voice_track.wav" ]; then
+  DRY_VOICE_WAV="${VOICE_DIR}/audio/voice_track.wav"
+fi
+if [ -n "$DRY_VOICE_WAV" ]; then
+  DRY_DUR_S="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$DRY_VOICE_WAV" 2>/dev/null || echo "0")"
+  DRY_SILENCE_OUT="$(ffmpeg -v info -i "$DRY_VOICE_WAV" -af "silencedetect=noise=-35dB:d=0.35" -f null - 2>&1 | awk -v dur="$DRY_DUR_S" '
+    /silence_start:/ { s=$NF }
+    /silence_end:/ {
+      e=$(NF-3); d=$NF;
+      if (dur+0 > 0 && e+0 < dur - 0.5 && d+0 >= 0.35) {
+        printf "dry_silence start=%.3fs end=%.3fs dur=%.3fs\n", s, e, d
+      }
+    }
+  ' || true)"
+  if [ -n "$DRY_SILENCE_OUT" ]; then
+    echo "$DRY_SILENCE_OUT"
+    echo "[WARN] Dry-voice silence >= 0.35s detected in $(basename "$DRY_VOICE_WAV") (check whether natural clause break or mid-word split)"
+  else
+    echo "[OK] No dry-voice silence >= 0.35s in $(basename "$DRY_VOICE_WAV")"
+  fi
+fi
+
 PACING_FAILS=0
 STRICT_PACING="${QC_STRICT_PACING:-1}"
 
