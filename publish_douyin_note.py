@@ -24,7 +24,7 @@ SAU_PYTHON = SAU_DIR / ".venv" / "bin" / "python3"
 DEFAULT_ACCOUNT = "default"
 DEFAULT_BGM_TAB = "热门榜"
 DEFAULT_DECLARATION = "内容由AI生成"
-DEFAULT_COLLECTION = "科技观察哨"
+DEFAULT_COLLECTION = ""
 DEFAULT_ALLOW_SAVE = False
 MAX_TITLE_CHARS = 20  # Douyin Note (图文) hard title limit is 20 chars
 MAX_TOTAL_DESC_CHARS = 980  # Douyin Note hard limit is 1000 chars including hashtags
@@ -212,7 +212,7 @@ def main() -> int:
     parser.add_argument("--bgm-rank", type=int, default=0, help="Exact rank 1..3 inside --bgm-tab (0 = random 1..3).")
     parser.add_argument("--no-bgm", action="store_true", help="Disable background music selection.")
     parser.add_argument("--declaration", default=DEFAULT_DECLARATION, help=f"Self declaration option (default: {DEFAULT_DECLARATION}).")
-    parser.add_argument("--collection", default=DEFAULT_COLLECTION, help=f"Collection name to join (default: {DEFAULT_COLLECTION}).")
+    parser.add_argument("--collection", default=DEFAULT_COLLECTION, help="Optional collection name to join (default: empty / do not join any collection).")
     parser.add_argument("--hotspot-keywords", default="", help="Comma-separated hotspot keywords (defaults to article tags).")
     parser.add_argument("--allow-save", action="store_true", default=DEFAULT_ALLOW_SAVE, help="Allow viewers to save images (default: False = 不允许).")
     parser.add_argument("--theme", choices=("warm", "dark"), default="warm", help="3:4 card visual theme")
