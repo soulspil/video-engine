@@ -725,6 +725,18 @@ const normalizeSfxTriggers = (
     .filter((item) => Number.isFinite(item.atMs));
 };
 
+const offsetStepTriggersMs = (
+  raw: unknown,
+  leadInMs: number
+): readonly number[] | undefined => {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return undefined;
+  }
+  return raw
+    .map((ms) => Math.max(0, Number(ms) + leadInMs))
+    .filter((ms) => Number.isFinite(ms));
+};
+
 const renderSceneTemplate = (
   scene: StoryboardScene,
   sceneFrames: number,
@@ -779,10 +791,12 @@ const renderSceneTemplate = (
       const mergedAsset =
         (propsObj.asset as VisualMetaphorProps["asset"] | undefined) ??
         scene.asset;
+      const offsetSteps = offsetStepTriggersMs(propsObj.stepTriggersMs, leadInMs);
       const p = {
         metaphorType: String(propsObj.metaphorType ?? "token_split"),
         metricLabel: String(propsObj.metricLabel ?? "底层机制拆解"),
         ...(propsObj as Partial<VisualMetaphorProps>),
+        ...(offsetSteps ? { stepTriggersMs: offsetSteps } : {}),
         asset: mergedAsset,
         ...sharedRuntime,
       };
@@ -851,9 +865,11 @@ const renderSceneTemplate = (
             { label: "模型推理", sublabel: "按词块接龙", icon: "cpu" },
             { label: "工具校验", sublabel: "精确执行", icon: "check" },
           ];
+      const offsetSteps = offsetStepTriggersMs(propsObj.stepTriggersMs, leadInMs);
       const p: DiagramFlowProps = {
         nodes: rawNodes,
         ...(propsObj as Partial<DiagramFlowProps>),
+        ...(offsetSteps ? { stepTriggersMs: offsetSteps } : {}),
         captions: scene.audio?.captions,
         durationInFrames: sceneFrames,
       };

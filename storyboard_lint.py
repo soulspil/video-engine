@@ -899,6 +899,105 @@ class Linter:
                             f"{prefix}.templateProps.highlightRow",
                             f"SettingsSpecCard 直接聚焦第 {hl_row + 1} 项且未配 highlightSequence，易抢跑，请补全 highlightSequence 按口播先后依次切换高亮",
                         )
+                if tpl == "DataTrendChart":
+                    allowed_tones = {"blue", "red", "green", "yellow"}
+                    dt_tone = tprops_raw.get("tone")
+                    if dt_tone is not None and dt_tone not in allowed_tones:
+                        self.error(
+                            f"{prefix}.templateProps.tone",
+                            f"DataTrendChart tone='{dt_tone}' 非法，仅支持 {sorted(allowed_tones)}",
+                        )
+                    th_align = tprops_raw.get("thresholdLabelAlign")
+                    if th_align is not None and th_align not in {"left", "right"}:
+                        self.error(
+                            f"{prefix}.templateProps.thresholdLabelAlign",
+                            f"DataTrendChart thresholdLabelAlign='{th_align}' 非法，仅支持 left / right",
+                        )
+                    dt_points = tprops_raw.get("points")
+                    if not isinstance(dt_points, list) or len(dt_points) == 0:
+                        self.error(
+                            f"{prefix}.templateProps.points",
+                            "DataTrendChart 必须提供非空 points 对象数组（含 label 与数值 value）",
+                        )
+                    else:
+                        for pt_idx, pt in enumerate(dt_points):
+                            if not isinstance(pt, dict):
+                                self.error(
+                                    f"{prefix}.templateProps.points[{pt_idx}]",
+                                    "DataTrendChart points 项必须为对象（含 label、value）",
+                                )
+                                continue
+                            if not isinstance(pt.get("label"), str) or not str(pt.get("label")).strip():
+                                self.error(
+                                    f"{prefix}.templateProps.points[{pt_idx}].label",
+                                    "DataTrendChart points 项缺少非空字符串 label",
+                                )
+                            pt_val = pt.get("value")
+                            if not isinstance(pt_val, (int, float)) or isinstance(pt_val, bool):
+                                self.error(
+                                    f"{prefix}.templateProps.points[{pt_idx}].value",
+                                    "DataTrendChart points 项 value 必须为数字",
+                                )
+                            pt_tone = pt.get("tone")
+                            if pt_tone is not None and pt_tone not in allowed_tones:
+                                self.error(
+                                    f"{prefix}.templateProps.points[{pt_idx}].tone",
+                                    f"DataTrendChart points[{pt_idx}].tone='{pt_tone}' 非法，仅支持 {sorted(allowed_tones)}",
+                                )
+                if tpl == "DiagramFlow":
+                    allowed_icons = {"cpu", "shield", "check", "alert", "zap", "code", "database", "sparkles", "lock"}
+                    allowed_status = {"normal", "active", "alert", "success"}
+                    df_nodes = tprops_raw.get("nodes")
+                    if not isinstance(df_nodes, list) or len(df_nodes) < 2 or len(df_nodes) > 4:
+                        self.error(
+                            f"{prefix}.templateProps.nodes",
+                            "DiagramFlow 必须提供 2~4 个节点对象（含 label、可选 sublabel/icon/status）",
+                        )
+                    else:
+                        for n_idx, node in enumerate(df_nodes):
+                            if not isinstance(node, dict):
+                                self.error(
+                                    f"{prefix}.templateProps.nodes[{n_idx}]",
+                                    "DiagramFlow nodes 项必须为对象（label/sublabel/icon/status）",
+                                )
+                                continue
+                            bad_keys = [k for k in ("title", "subtitle", "badge") if k in node]
+                            if bad_keys:
+                                self.error(
+                                    f"{prefix}.templateProps.nodes[{n_idx}]",
+                                    f"DiagramFlow nodes 项包含无效字段 {bad_keys}（组件仅读取 label/sublabel/icon/status，传错会导致卡片空白）",
+                                )
+                            if not isinstance(node.get("label"), str) or not str(node.get("label")).strip():
+                                self.error(
+                                    f"{prefix}.templateProps.nodes[{n_idx}].label",
+                                    "DiagramFlow nodes 项缺少非空字符串 label（否则节点卡片渲染为空白）",
+                                )
+                            n_icon = node.get("icon")
+                            if n_icon is not None and n_icon not in allowed_icons:
+                                self.error(
+                                    f"{prefix}.templateProps.nodes[{n_idx}].icon",
+                                    f"DiagramFlow icon='{n_icon}' 非法，仅支持 {sorted(allowed_icons)}",
+                                )
+                            n_status = node.get("status")
+                            if n_status is not None and n_status not in allowed_status:
+                                self.error(
+                                    f"{prefix}.templateProps.nodes[{n_idx}].status",
+                                    f"DiagramFlow status='{n_status}' 非法，仅支持 {sorted(allowed_status)}",
+                                )
+                if tpl == "VisualMetaphor" and "collageItems" in tprops_raw:
+                    c_items = tprops_raw.get("collageItems")
+                    if not isinstance(c_items, list):
+                        self.error(
+                            f"{prefix}.templateProps.collageItems",
+                            "VisualMetaphor.collageItems 必须为纯字符串数组 string[]（否则 DarkCollageStage 会渲染 [object Object]）",
+                        )
+                    else:
+                        for c_idx, c_val in enumerate(c_items):
+                            if not isinstance(c_val, str) or not c_val.strip():
+                                self.error(
+                                    f"{prefix}.templateProps.collageItems[{c_idx}]",
+                                    f"VisualMetaphor.collageItems[{c_idx}] 必须为非空字符串（当前为 {type(c_val).__name__}，否则会渲染 [object Object]）",
+                                )
                 # Title numeric count vs list length consistency (e.g. "认准2个标签" with 3 rows)
                 list_items = tprops_raw.get("rows") or tprops_raw.get("steps") or tprops_raw.get("collageItems")
                 if isinstance(list_items, list) and list_items:

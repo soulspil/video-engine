@@ -82,7 +82,7 @@ CROSS_CHAPTER_PAUSE_DEFAULT_MS = 380
 MIN_SCENE_TAIL_BUFFER_MS = 300
 MIN_FINAL_PAUSE_AFTER_MS = 350
 MAX_FINAL_PAUSE_AFTER_MS = 500
-ABNORMAL_CHAR_PAUSE_WARN_MS = 180.0
+ABNORMAL_CHAR_PAUSE_WARN_MS = 120.0
 DEFAULT_FPS = 30
 VOICE_TARGET_LUFS = -14.5
 VOICE_TARGET_TP = -1.2
@@ -896,7 +896,7 @@ def _prepare_mlx_scene_cache(
             ],
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=360,
         )
         if proc_tts.returncode != 0 or not tts_out_json.is_file():
             err_tail = (proc_tts.stderr or proc_tts.stdout or "").strip()[-400:]
@@ -1783,7 +1783,8 @@ def _evaluate_low_confidence_mlx_scenes(
             display_text=display_text,
             alignment_backend=alignment_backend,
             vad_wav=rec.get("vad_wav"),
-            threshold_ms=210.0,
+            threshold_ms=120.0,
+            min_acoustic_valley_ms=100.0,
         )
         if splits:
             reasons.append("mid_phrase_split")
@@ -1823,7 +1824,7 @@ def _retry_low_confidence_mlx_scenes(
     ref_text_path: str | Path | None = None,
     mlx_speed: float = DEFAULT_MLX_SPEED,
     mlx_atempo: float = DEFAULT_MLX_ATEMPO,
-    retry_steps: int = 24,
+    retry_steps: int = 28,
 ) -> list[dict[str, Any]]:
     """Re-synthesize only low-confidence MLX scenes once with higher diffusion steps & fresh seed."""
     if not flagged_scenes:
@@ -1897,7 +1898,7 @@ def _retry_low_confidence_mlx_scenes(
             ],
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=360,
         )
         if proc.returncode != 0 or not out_json_path.is_file():
             err_tail = (proc.stderr or proc.stdout or "").strip()[-300:]
@@ -2127,9 +2128,9 @@ def _detect_abnormal_char_pauses(
     scene_start_ms: int = 0,
     speech_offset_ms: int = 0,
     threshold_ms: float = ABNORMAL_CHAR_PAUSE_WARN_MS,
-    min_acoustic_valley_ms: float = 135.0,
+    min_acoustic_valley_ms: float = 100.0,
 ) -> list[dict[str, Any]]:
-    """Detect non-punctuation pauses (>180ms Hanzi-Hanzi, >200ms Hanzi-ASCII) using stable-ts word boundaries."""
+    """Detect non-punctuation pauses (>120ms Hanzi-Hanzi, >140ms Hanzi-ASCII) using stable-ts word boundaries."""
     if alignment_backend != "stable-ts+mlx_whisper" or len(boundaries) < 2 or not display_text:
         return []
 
@@ -3940,7 +3941,7 @@ def process_storyboard(
                     ref_text_path=ref_text_path,
                     mlx_speed=mlx_speed,
                     mlx_atempo=mlx_atempo,
-                    retry_steps=24,
+                    retry_steps=28,
                 )
                 if retried_info:
                     retry_vad_specs = [
