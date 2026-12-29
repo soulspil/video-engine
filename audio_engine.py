@@ -61,7 +61,7 @@ SAMPLE_WIDTH = 2  # 16-bit PCM
 
 DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
 DEFAULT_RATE = "+18%"
-DEFAULT_TTS_BACKEND = "mlx_clone"
+DEFAULT_TTS_BACKEND = "doubao_tts"
 DEFAULT_VOICE_REF_DIR = Path(
     os.environ.get("AUDIO_VOICE_REF_DIR") or "/Users/caozhaorui/workspace/medias/templates/voice_ref"
 )
@@ -71,8 +71,9 @@ DEFAULT_MLX_SPEED = float(os.environ.get("AUDIO_MLX_SPEED") or "1.0")
 DEFAULT_MLX_ATEMPO = float(os.environ.get("AUDIO_MLX_ATEMPO") or "1.00")
 DEFAULT_MLX_STEPS = int(os.environ.get("AUDIO_MLX_STEPS") or "24")
 DEFAULT_DOUBAO_MODEL = os.environ.get("DOUBAO_TTS_MODEL") or "doubao-seed-tts-3.0"
-DEFAULT_DOUBAO_VOICE = os.environ.get("DOUBAO_VOICE_TYPE") or "云舟 3.0"
-DEFAULT_DOUBAO_SPEED = float(os.environ.get("AUDIO_DOUBAO_SPEED") or "1.08")
+DEFAULT_DOUBAO_VOICE = os.environ.get("DOUBAO_VOICE_TYPE") or "悠悠君子 3.0"
+_DOUBAO_SPEED_ENV = os.environ.get("AUDIO_DOUBAO_SPEED")
+DEFAULT_DOUBAO_SPEED: float = float(_DOUBAO_SPEED_ENV) if _DOUBAO_SPEED_ENV else 1.05
 DEFAULT_DOUBAO_ENV_FILES = (
     SCRIPT_DIR / ".env",
     Path("/Users/caozhaorui/workspace/medias/ai-daily-dog/.env"),
@@ -98,6 +99,12 @@ DOUBAO_VOICE_NAME_MAP: dict[str, str] = {
     "温柔小雅3.0": "multi_female_wenrouxiaoya_v3_uranus_bigtts",
     "阳光青年 3.0": "multi_male_yangguangqingnian_v3_uranus_bigtts",
     "阳光青年3.0": "multi_male_yangguangqingnian_v3_uranus_bigtts",
+}
+DOUBAO_VOICE_DEFAULT_SPEED_MAP: dict[str, float] = {
+    "multi_male_m191_v3_uranus_bigtts": 1.08,  # 云舟 3.0 (~5.4 字符/s)
+    "multi_female_peiqi_v3_uranus_bigtts": 1.08,  # 佩奇猪 3.0 (~5.1 字符/s)
+    "multi_male_youyoujunzi_v3_uranus_bigtts": 1.02,  # 悠悠君子 3.0 (1.08 偏快 ~6.1)
+    "multi_female_mizai_v3_uranus_bigtts": 1.02,  # 黑猫侦探社咪仔 3.0 (1.08 偏快 ~6.1)
 }
 DEFAULT_INTRO_MS = 0
 DEFAULT_STORYBOARD_INTRO_MS = 0
@@ -837,6 +844,22 @@ def _resolve_doubao_voice_id(raw_voice: str | None = None) -> str:
         if re.sub(r"\s+", "", name) == compact:
             return vid
     return v
+
+
+def _resolve_doubao_speed(
+    raw_voice: str | None = None,
+    cli_speed: float | None = None,
+    audio_cfg: dict[str, Any] | None = None,
+) -> float:
+    """Resolve Doubao speed: explicit CLI > audioConfig.doubaoSpeed > AUDIO_DOUBAO_SPEED env > per-voice preset."""
+    if cli_speed is not None:
+        return float(cli_speed)
+    if isinstance(audio_cfg, dict) and audio_cfg.get("doubaoSpeed") is not None:
+        return float(audio_cfg["doubaoSpeed"])
+    if _DOUBAO_SPEED_ENV:
+        return float(_DOUBAO_SPEED_ENV)
+    voice_id = _resolve_doubao_voice_id(raw_voice)
+    return DOUBAO_VOICE_DEFAULT_SPEED_MAP.get(voice_id, DEFAULT_DOUBAO_SPEED)
 
 
 def _doubao_scene_cache_key(
@@ -2770,7 +2793,7 @@ def synthesize_scenes_cached(
         sfx_root = FALLBACK_SFX_DIR
 
     eff_backend = _resolve_tts_backend(tts_backend)
-    eff_doubao_speed = float(doubao_speed if doubao_speed is not None else DEFAULT_DOUBAO_SPEED)
+    eff_doubao_speed = _resolve_doubao_speed(doubao_voice, cli_speed=doubao_speed)
     voice_track_path = out_path / "voice_track.wav"
     meta_path = out_path / "voice_meta.json"
 
@@ -3973,11 +3996,7 @@ def process_storyboard(
     eff_rate = str(rate or audio_cfg.get("rate") or DEFAULT_RATE)
     eff_backend = _resolve_tts_backend(tts_backend, audio_cfg=audio_cfg)
     eff_doubao_voice = str(doubao_voice or audio_cfg.get("doubaoVoice") or DEFAULT_DOUBAO_VOICE)
-    eff_doubao_speed = float(
-        doubao_speed
-        if doubao_speed is not None
-        else (audio_cfg.get("doubaoSpeed") if audio_cfg.get("doubaoSpeed") is not None else DEFAULT_DOUBAO_SPEED)
-    )
+    eff_doubao_speed = _resolve_doubao_speed(eff_doubao_voice, cli_speed=doubao_speed, audio_cfg=audio_cfg)
     eff_default_pause = int(
         default_pause_after_ms
         if default_pause_after_ms is not None
@@ -5090,9 +5109,9 @@ def main() -> int:
         help="Directory with 8 standard micro-SFX WAV files",
     )
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR, help="MD5 TTS cache directory")
-    parser.add_argument("--tts-backend", default=None, choices=["mlx_clone", "doubao_tts", "edge_tts", "mlx", "doubao", "seed_tts", "edge"], help="TTS backend override (default: mlx_clone with auto fallback to edge_tts)")
+    parser.add_argument("--tts-backend", default=None, choices=["mlx_clone", "doubao_tts", "edge_tts", "mlx", "doubao", "seed_tts", "edge"], help="TTS backend override (default: doubao_tts with auto fallback to mlx_clone -> edge_tts)")
     parser.add_argument("--doubao-voice", default=None, help=f"Doubao Seed TTS 3.0 preset name or speaker ID (default: {DEFAULT_DOUBAO_VOICE})")
-    parser.add_argument("--doubao-speed", type=float, default=None, help=f"Doubao Seed TTS 3.0 speed factor (default: audioConfig.doubaoSpeed or {DEFAULT_DOUBAO_SPEED})")
+    parser.add_argument("--doubao-speed", type=float, default=None, help="Doubao Seed TTS 3.0 speed override (default: audioConfig.doubaoSpeed or per-voice tuned preset)")
     parser.add_argument("--ref-audio", type=Path, default=None, help=f"Reference wav for mlx_clone (default: {DEFAULT_VOICE_REF_DIR / 'ref.wav'})")
     parser.add_argument("--ref-text", type=Path, default=None, help=f"Reference transcript for mlx_clone (default: {DEFAULT_VOICE_REF_DIR / 'ref.txt'})")
     parser.add_argument("--mlx-speed", type=float, default=DEFAULT_MLX_SPEED, help=f"F5-TTS-MLX duration speed factor (default: {DEFAULT_MLX_SPEED})")

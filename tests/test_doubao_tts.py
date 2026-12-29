@@ -30,10 +30,20 @@ class _FakeHTTPResponse(io.BytesIO):
 
 class TestDoubaoTTSBackend(unittest.TestCase):
     def test_resolve_tts_backend_aliases(self) -> None:
+        self.assertEqual(ae.DEFAULT_TTS_BACKEND, "doubao_tts")
+        self.assertEqual(ae._resolve_tts_backend(None), "doubao_tts")
         for alias in ("doubao", "doubao_tts", "seed_tts", "seed-tts", "volc", "volc_tts"):
             self.assertEqual(ae._resolve_tts_backend(alias), "doubao_tts")
         self.assertEqual(ae._resolve_tts_backend("edge"), "edge_tts")
         self.assertEqual(ae._resolve_tts_backend("mlx_clone"), "mlx_clone")
+
+    def test_resolve_doubao_speed_per_voice_and_override(self) -> None:
+        self.assertAlmostEqual(ae._resolve_doubao_speed("云舟 3.0"), 1.08)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("佩奇猪 3.0"), 1.08)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("悠悠君子 3.0"), 1.02)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("黑猫侦探社咪仔 3.0"), 1.02)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("云舟 3.0", audio_cfg={"doubaoSpeed": 1.04}), 1.04)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("云舟 3.0", cli_speed=1.12, audio_cfg={"doubaoSpeed": 1.04}), 1.12)
 
     def test_resolve_doubao_voice_id_four_presets_and_passthrough(self) -> None:
         self.assertEqual(ae._resolve_doubao_voice_id("云舟 3.0"), "multi_male_m191_v3_uranus_bigtts")
