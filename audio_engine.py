@@ -101,10 +101,10 @@ DOUBAO_VOICE_NAME_MAP: dict[str, str] = {
     "阳光青年3.0": "multi_male_yangguangqingnian_v3_uranus_bigtts",
 }
 DOUBAO_VOICE_DEFAULT_SPEED_MAP: dict[str, float] = {
-    "multi_male_m191_v3_uranus_bigtts": 1.08,  # 云舟 3.0 (~5.4 字符/s)
-    "multi_female_peiqi_v3_uranus_bigtts": 1.08,  # 佩奇猪 3.0 (~5.1 字符/s)
-    "multi_male_youyoujunzi_v3_uranus_bigtts": 1.02,  # 悠悠君子 3.0 (1.08 偏快 ~6.1)
-    "multi_female_mizai_v3_uranus_bigtts": 1.02,  # 黑猫侦探社咪仔 3.0 (1.08 偏快 ~6.1)
+    "multi_male_m191_v3_uranus_bigtts": 1.18,  # 云舟 3.0 (实测去标点 5.23 字/s，含幕间停顿净语速 ~4.94)
+    "multi_female_peiqi_v3_uranus_bigtts": 1.22,  # 佩奇猪 3.0 (实测去标点 4.94 字/s，含幕间停顿净语速 ~4.68)
+    "multi_male_youyoujunzi_v3_uranus_bigtts": 1.06,  # 悠悠君子 3.0 (实测去标点 5.12 字/s，含幕间停顿净语速 ~4.85)
+    "multi_female_mizai_v3_uranus_bigtts": 1.06,  # 黑猫侦探社咪仔 3.0 (实测去标点 4.96 字/s，含幕间停顿净语速 ~4.70)
 }
 DEFAULT_INTRO_MS = 0
 DEFAULT_STORYBOARD_INTRO_MS = 0

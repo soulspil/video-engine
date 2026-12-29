@@ -38,10 +38,10 @@ class TestDoubaoTTSBackend(unittest.TestCase):
         self.assertEqual(ae._resolve_tts_backend("mlx_clone"), "mlx_clone")
 
     def test_resolve_doubao_speed_per_voice_and_override(self) -> None:
-        self.assertAlmostEqual(ae._resolve_doubao_speed("云舟 3.0"), 1.08)
-        self.assertAlmostEqual(ae._resolve_doubao_speed("佩奇猪 3.0"), 1.08)
-        self.assertAlmostEqual(ae._resolve_doubao_speed("悠悠君子 3.0"), 1.02)
-        self.assertAlmostEqual(ae._resolve_doubao_speed("黑猫侦探社咪仔 3.0"), 1.02)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("云舟 3.0"), 1.18)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("佩奇猪 3.0"), 1.22)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("悠悠君子 3.0"), 1.06)
+        self.assertAlmostEqual(ae._resolve_doubao_speed("黑猫侦探社咪仔 3.0"), 1.06)
         self.assertAlmostEqual(ae._resolve_doubao_speed("云舟 3.0", audio_cfg={"doubaoSpeed": 1.04}), 1.04)
         self.assertAlmostEqual(ae._resolve_doubao_speed("云舟 3.0", cli_speed=1.12, audio_cfg={"doubaoSpeed": 1.04}), 1.12)
 

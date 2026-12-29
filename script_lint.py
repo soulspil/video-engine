@@ -838,10 +838,10 @@ def lint_script(path: Path, lexicon_dir: Path, raw_mode: bool = False) -> dict:
     if breath_pause_count == 0 and not raw_mode:
         warnings.append("缺少 [留白0.4秒...] 画面喘息点标注，建议在核心动效爆发处插入 0.4 秒呼吸留白。")
 
-    # Estimate duration at 5.2 syllables/sec (doubao_tts 4-tier tuned speeds ~5.1-5.6 chars/s) + 0.28s per breath/scene pause + 0s cold-open intro
+    # Estimate duration at 5.0 syllables/sec (doubao_tts 4-tier calibrated speech ~4.94-5.23 no-punct chars/s) + 0.28s per breath/scene pause + 0s cold-open intro
     effective_pauses = breath_pause_count if breath_pause_count > 0 else max(0, cue_count - 1)
     est_speech_s = (
-        (total_syllables / 5.2)
+        (total_syllables / 5.0)
         + (0.28 * effective_pauses)
         + (0.04 * max(0, len(display_lines) - 1))
     )
