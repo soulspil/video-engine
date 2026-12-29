@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import difflib
 import hashlib
 import json
@@ -24,6 +25,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import wave
 from array import array
 from pathlib import Path
@@ -66,6 +70,35 @@ DEFAULT_MLX_WORKER = SCRIPT_DIR / "mlx_tts_worker.py"
 DEFAULT_MLX_SPEED = float(os.environ.get("AUDIO_MLX_SPEED") or "1.0")
 DEFAULT_MLX_ATEMPO = float(os.environ.get("AUDIO_MLX_ATEMPO") or "1.00")
 DEFAULT_MLX_STEPS = int(os.environ.get("AUDIO_MLX_STEPS") or "24")
+DEFAULT_DOUBAO_MODEL = os.environ.get("DOUBAO_TTS_MODEL") or "doubao-seed-tts-3.0"
+DEFAULT_DOUBAO_VOICE = os.environ.get("DOUBAO_VOICE_TYPE") or "云舟 3.0"
+DEFAULT_DOUBAO_SPEED = float(os.environ.get("AUDIO_DOUBAO_SPEED") or "1.08")
+DEFAULT_DOUBAO_ENV_FILES = (
+    SCRIPT_DIR / ".env",
+    Path("/Users/caozhaorui/workspace/medias/ai-daily-dog/.env"),
+)
+DOUBAO_VOICE_NAME_MAP: dict[str, str] = {
+    "云舟 3.0": "multi_male_m191_v3_uranus_bigtts",
+    "云舟3.0": "multi_male_m191_v3_uranus_bigtts",
+    "佩奇猪 3.0": "multi_female_peiqi_v3_uranus_bigtts",
+    "佩奇猪3.0": "multi_female_peiqi_v3_uranus_bigtts",
+    "悠悠君子 3.0": "multi_male_youyoujunzi_v3_uranus_bigtts",
+    "悠悠君子3.0": "multi_male_youyoujunzi_v3_uranus_bigtts",
+    "黑猫侦探社咪仔 3.0": "multi_female_mizai_v3_uranus_bigtts",
+    "黑猫侦探社咪仔3.0": "multi_female_mizai_v3_uranus_bigtts",
+    "咪仔 3.0": "multi_female_mizai_v3_uranus_bigtts",
+    "咪仔3.0": "multi_female_mizai_v3_uranus_bigtts",
+    "团子 3.0": "multi_female_tuanzi_v3_uranus_bigtts",
+    "团子3.0": "multi_female_tuanzi_v3_uranus_bigtts",
+    "小天 3.0": "multi_male_taocheng_v3_uranus_bigtts",
+    "小天3.0": "multi_male_taocheng_v3_uranus_bigtts",
+    "知性女声 3.0": "multi_female_zhixingnv_v3_uranus_bigtts",
+    "知性女声3.0": "multi_female_zhixingnv_v3_uranus_bigtts",
+    "温柔小雅 3.0": "multi_female_wenrouxiaoya_v3_uranus_bigtts",
+    "温柔小雅3.0": "multi_female_wenrouxiaoya_v3_uranus_bigtts",
+    "阳光青年 3.0": "multi_male_yangguangqingnian_v3_uranus_bigtts",
+    "阳光青年3.0": "multi_male_yangguangqingnian_v3_uranus_bigtts",
+}
 DEFAULT_INTRO_MS = 0
 DEFAULT_STORYBOARD_INTRO_MS = 0
 DEFAULT_PAUSE_AFTER_MS = 300
@@ -746,7 +779,7 @@ def _resolve_tts_backend(
     cli_backend: str | None = None,
     audio_cfg: dict[str, Any] | None = None,
 ) -> str:
-    """Resolve active TTS backend ('mlx_clone' or 'edge_tts')."""
+    """Resolve active TTS backend ('mlx_clone', 'doubao_tts', or 'edge_tts')."""
     raw = (
         cli_backend
         or (audio_cfg.get("ttsBackend") if isinstance(audio_cfg, dict) else None)
@@ -757,7 +790,250 @@ def _resolve_tts_backend(
     norm = str(raw).strip().lower().replace("-", "_")
     if norm in ("edge", "edge_tts"):
         return "edge_tts"
+    if norm in ("doubao", "doubao_tts", "seed_tts", "volc", "volc_tts"):
+        return "doubao_tts"
     return "mlx_clone"
+
+
+def _load_env_file_vars(env_path: Path) -> dict[str, str]:
+    """Parse KEY=VALUE pairs from a .env file without modifying os.environ."""
+    env_vars: dict[str, str] = {}
+    if not env_path.is_file():
+        return env_vars
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, _, v = s.partition("=")
+        env_vars[k.strip()] = v.strip().strip('"').strip("'")
+    return env_vars
+
+
+def _resolve_doubao_api_key() -> str | None:
+    """Resolve DOUBAO_TTS_API_KEY from env, DOUBAO_ENV_FILE, video-engine/.env, or ai-daily-dog/.env."""
+    direct = (os.environ.get("DOUBAO_TTS_API_KEY") or "").strip()
+    if direct:
+        return direct
+    candidates: list[Path] = []
+    override_env = (os.environ.get("DOUBAO_ENV_FILE") or "").strip()
+    if override_env:
+        candidates.append(Path(override_env))
+    candidates.extend(DEFAULT_DOUBAO_ENV_FILES)
+    for env_path in candidates:
+        vals = _load_env_file_vars(env_path)
+        key = (vals.get("DOUBAO_TTS_API_KEY") or "").strip()
+        if key:
+            return key
+    return None
+
+
+def _resolve_doubao_voice_id(raw_voice: str | None = None) -> str:
+    """Map a Chinese preset name (e.g. '云舟 3.0') to its official Seed TTS 3.0 speaker ID."""
+    v = str(raw_voice or DEFAULT_DOUBAO_VOICE).strip()
+    if v in DOUBAO_VOICE_NAME_MAP:
+        return DOUBAO_VOICE_NAME_MAP[v]
+    compact = re.sub(r"\s+", "", v)
+    for name, vid in DOUBAO_VOICE_NAME_MAP.items():
+        if re.sub(r"\s+", "", name) == compact:
+            return vid
+    return v
+
+
+def _doubao_scene_cache_key(
+    scene_tts_text: str,
+    voice_id: str,
+    speed: float,
+    model_id: str = DEFAULT_DOUBAO_MODEL,
+) -> str:
+    payload = f"doubao_v3|{model_id}|{voice_id}|{speed:.3f}|{scene_tts_text}"
+    return hashlib.md5(payload.encode("utf-8")).hexdigest()
+
+
+def _synthesize_doubao_tts_streaming(
+    api_key: str,
+    voice_id: str,
+    text: str,
+    speed: float = DEFAULT_DOUBAO_SPEED,
+    model_id: str = DEFAULT_DOUBAO_MODEL,
+    timeout_sec: float = 120.0,
+    max_retries: int = 2,
+) -> tuple[bytes, list[dict[str, Any]]]:
+    """Call Volcengine Doubao Seed TTS 3.0 streaming endpoint and return (mp3_bytes, word_boundaries)."""
+    url = f"https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming"
+    payload = {
+        "text": text,
+        "model_id": model_id,
+        "enable_subtitle": True,
+        "output_format": {"format": "mp3", "sample_rate": 24000},
+        "voice_settings": {
+            "speed": float(speed),
+            "volume": 1.0,
+        },
+    }
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    last_err: Exception | None = None
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "X-Api-Key": api_key,
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        audio_buf = bytearray()
+        boundaries: list[dict[str, Any]] = []
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                for raw_line in resp:
+                    raw_line = raw_line.strip()
+                    if not raw_line:
+                        continue
+                    try:
+                        evt_obj = json.loads(raw_line.decode("utf-8"))
+                    except json.JSONDecodeError:
+                        continue
+                    evt = evt_obj.get("event")
+                    if evt == "audio":
+                        b64 = evt_obj.get("audio")
+                        if b64:
+                            audio_buf.extend(base64.b64decode(b64))
+                    elif evt == "alignment":
+                        w_list = evt_obj.get("words")
+                        if w_list is None:
+                            w_list = (evt_obj.get("alignment") or {}).get("words", [])
+                        for w in w_list:
+                            w_text = str(w.get("word") or "")
+                            if not w_text:
+                                continue
+                            start_s = float(w.get("startTime", 0.0))
+                            end_s = float(w.get("endTime", start_s))
+                            boundaries.append(
+                                {
+                                    "text": w_text,
+                                    "offset_ms": round(start_s * 1000.0, 1),
+                                    "duration_ms": round(max(0.0, (end_s - start_s) * 1000.0), 1),
+                                }
+                            )
+                    elif evt == "error":
+                        raise RuntimeError(f"Doubao TTS error event: {evt_obj.get('error') or evt_obj}")
+                    elif evt == "final":
+                        break
+            if not audio_buf:
+                raise RuntimeError(f"Doubao TTS returned empty audio (text={text[:24]!r})")
+            return bytes(audio_buf), boundaries
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")[:300]
+            last_err = RuntimeError(f"Doubao TTS HTTP {exc.code}: {err_body}")
+            if exc.code in (400, 401, 403, 404):
+                break
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+        if attempt < max_retries:
+            time.sleep(0.8 * (attempt + 1))
+    raise RuntimeError(f"Doubao TTS failed after {max_retries + 1} attempts: {last_err}") from last_err
+
+
+def _prepare_doubao_scene_cache(
+    scene_specs: list[tuple[int, str, str]],
+    cache_path: Path,
+    backend: str,
+    doubao_voice: str | None = None,
+    doubao_speed: float = DEFAULT_DOUBAO_SPEED,
+    doubao_model: str = DEFAULT_DOUBAO_MODEL,
+) -> tuple[dict[int, str], dict[str, Any]]:
+    """Synthesize or retrieve MD5-cached whole-scene audio via Doubao Seed TTS 3.0."""
+    stats: dict[str, Any] = {
+        "requested_backend": backend,
+        "active_backend": None,
+        "tts_elapsed_sec": 0.0,
+        "model_id": doubao_model,
+        "voice_id": _resolve_doubao_voice_id(doubao_voice),
+        "speed": float(doubao_speed),
+        "newly_synthesized_indices": [],
+        "fallback_reason": None,
+    }
+    if backend != "doubao_tts":
+        return {}, stats
+
+    api_key = _resolve_doubao_api_key()
+    if not api_key:
+        print("[WARN] DOUBAO_TTS_API_KEY missing; falling back to mlx_clone / edge-tts.", file=sys.stderr)
+        stats["fallback_reason"] = "doubao_api_key_missing"
+        return {}, stats
+
+    voice_id = stats["voice_id"]
+    key_map: dict[int, str] = {}
+    pending: list[dict[str, Any]] = []
+    for idx, scene_id, tts_text in scene_specs:
+        clean_tts = sanitize_tts_text(tts_text)
+        if not clean_tts:
+            continue
+        hkey = _doubao_scene_cache_key(clean_tts, voice_id, doubao_speed, doubao_model)
+        mp3_cache = cache_path / f"{hkey}.mp3"
+        json_cache = cache_path / f"{hkey}.json"
+        if mp3_cache.is_file() and mp3_cache.stat().st_size > 0 and json_cache.is_file():
+            key_map[idx] = hkey
+        else:
+            pending.append(
+                {
+                    "idx": idx,
+                    "scene_id": scene_id,
+                    "text": clean_tts,
+                    "hash_key": hkey,
+                    "out_mp3": mp3_cache,
+                    "out_json": json_cache,
+                }
+            )
+
+    if not pending:
+        stats["active_backend"] = "doubao_tts"
+        return key_map, stats
+
+    t0 = time.monotonic()
+    print(f"[DOUBAO TTS]    synthesizing {len(pending)} scene(s) via {doubao_model} ({voice_id}, speed={doubao_speed:.2f})...")
+    failed_any = False
+    for p in pending:
+        try:
+            mp3_bytes, boundaries = _synthesize_doubao_tts_streaming(
+                api_key=api_key,
+                voice_id=voice_id,
+                text=p["text"],
+                speed=doubao_speed,
+                model_id=doubao_model,
+            )
+            tmp_mp3 = p["out_mp3"].with_suffix(".mp3.tmp")
+            tmp_mp3.write_bytes(mp3_bytes)
+            tmp_mp3.replace(p["out_mp3"])
+            probe = _probe_audio(p["out_mp3"])
+            duration_s = float((probe.get("format") or {}).get("duration") or probe.get("duration") or 0.0)
+            duration_ms = round(duration_s * 1000.0, 3)
+            cache_payload = {
+                "hash_key": p["hash_key"],
+                "tts_backend": "doubao_tts",
+                "model_id": doubao_model,
+                "voice_id": voice_id,
+                "speed": float(doubao_speed),
+                "tts_text": p["text"],
+                "duration_ms": duration_ms,
+                "word_boundaries": boundaries,
+            }
+            tmp_json = p["out_json"].with_suffix(".json.tmp")
+            tmp_json.write_text(json.dumps(cache_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp_json.replace(p["out_json"])
+            key_map[p["idx"]] = p["hash_key"]
+            stats["newly_synthesized_indices"].append(p["idx"])
+        except Exception as exc:  # noqa: BLE001
+            failed_any = True
+            p["out_mp3"].unlink(missing_ok=True)
+            p["out_json"].unlink(missing_ok=True)
+            print(f"[WARN] Doubao TTS failed on {p['scene_id']} ({exc}); falling back.", file=sys.stderr)
+            stats["fallback_reason"] = str(exc)
+
+    stats["tts_elapsed_sec"] = round(time.monotonic() - t0, 3)
+    stats["active_backend"] = "doubao_tts" if not failed_any else ("partial_doubao_tts" if key_map else None)
+    return key_map, stats
 
 
 def _resolve_voice_ref(
@@ -985,7 +1261,11 @@ def _synthesize_or_load_cached_scene_tts(
 
     scene_wav = tmp_dir / f"{tmp_stem}_{hash_key}_raw.wav"
     if cached:
-        tag = "MLX CACHE HIT" if used_backend == "mlx_clone" else "TTS CACHE HIT"
+        tag = (
+            "DOUBAO CACHE HIT"
+            if used_backend == "doubao_tts"
+            else ("MLX CACHE HIT" if used_backend == "mlx_clone" else "TTS CACHE HIT")
+        )
         print(f"[{tag}] scene={scene_id} key={hash_key}")
         scene_frames = _decode_audio_to_wav(mp3_cache, scene_wav)
     else:
@@ -2477,6 +2757,8 @@ def synthesize_scenes_cached(
     ref_text_path: str | Path | None = None,
     mlx_speed: float = DEFAULT_MLX_SPEED,
     mlx_atempo: float = DEFAULT_MLX_ATEMPO,
+    doubao_voice: str | None = None,
+    doubao_speed: float | None = None,
 ) -> dict[str, Any]:
     """Whole-scene TTS -> silero-vad trim + 15ms afade + loudnorm (-14 LUFS) -> stable-ts forced align on final track."""
     out_path = Path(out_dir)
@@ -2488,6 +2770,7 @@ def synthesize_scenes_cached(
         sfx_root = FALLBACK_SFX_DIR
 
     eff_backend = _resolve_tts_backend(tts_backend)
+    eff_doubao_speed = float(doubao_speed if doubao_speed is not None else DEFAULT_DOUBAO_SPEED)
     voice_track_path = out_path / "voice_track.wav"
     meta_path = out_path / "voice_meta.json"
 
@@ -2608,18 +2891,37 @@ def synthesize_scenes_cached(
             mlx_specs.append((s_idx, scene_id, scene_tts_text))
 
         # Step 2: Whole-scene TTS synthesis
+        doubao_specs = [(s_idx, ps["scene_id"], ps["scene_display_text"]) for s_idx, ps in enumerate(prepped_scenes)]
+        doubao_key_map, doubao_stats = _prepare_doubao_scene_cache(
+            scene_specs=doubao_specs,
+            cache_path=cache_path,
+            backend=eff_backend,
+            doubao_voice=doubao_voice,
+            doubao_speed=eff_doubao_speed,
+        )
+        fallback_mlx_specs = [sp for sp in mlx_specs if sp[0] not in doubao_key_map]
+        mlx_backend_for_remaining = (
+            "mlx_clone" if (eff_backend == "doubao_tts" and fallback_mlx_specs) else eff_backend
+        )
         mlx_key_map, mlx_stats = _prepare_mlx_scene_cache(
-            scene_specs=mlx_specs,
+            scene_specs=fallback_mlx_specs,
             cache_path=cache_path,
             tmp_dir=tmp_dir,
-            backend=eff_backend,
+            backend=mlx_backend_for_remaining,
             ref_audio_path=ref_audio_path,
             ref_text_path=ref_text_path,
             mlx_speed=mlx_speed,
             mlx_atempo=mlx_atempo,
         )
-
-        mlx_fresh_idxs = set(mlx_stats.get("newly_synthesized_indices") or [])
+        if eff_backend == "doubao_tts":
+            mlx_stats["doubao_stats"] = doubao_stats
+            if doubao_stats.get("active_backend") == "doubao_tts":
+                mlx_stats["active_backend"] = "doubao_tts"
+                mlx_stats["tts_elapsed_sec"] = doubao_stats.get("tts_elapsed_sec", 0.0)
+        preferred_key_map = {**mlx_key_map, **doubao_key_map}
+        fresh_idxs = set(mlx_stats.get("newly_synthesized_indices") or []) | set(
+            doubao_stats.get("newly_synthesized_indices") or []
+        )
         vad_specs: list[tuple[str, Path, Path]] = []
         raw_scene_records: list[dict[str, Any]] = []
         for s_idx, ps in enumerate(prepped_scenes):
@@ -2631,9 +2933,9 @@ def synthesize_scenes_cached(
                 cache_path=cache_path,
                 tmp_dir=tmp_dir,
                 tmp_stem=f"{s_idx:03d}",
-                preferred_hash_key=mlx_key_map.get(s_idx),
+                preferred_hash_key=preferred_key_map.get(s_idx),
             )
-            if s_idx in mlx_fresh_idxs:
+            if s_idx in fresh_idxs:
                 cached = False
             backends_used.add(used_backend)
             if cached:
@@ -2902,15 +3204,37 @@ def synthesize_scenes_cached(
         total_spoken_chars / max(0.001, speech_ms_total / 1000.0), 3
     )
 
-    eff_tts_backend_label = "mlx_clone" if backends_used == {"mlx_clone"} else ("edge_tts" if "edge_tts" in backends_used and "mlx_clone" not in backends_used else ",".join(sorted(backends_used)) or eff_backend)
+    eff_tts_backend_label = (
+        "doubao_tts"
+        if backends_used == {"doubao_tts"}
+        else (
+            "mlx_clone"
+            if backends_used == {"mlx_clone"}
+            else (
+                "edge_tts"
+                if "edge_tts" in backends_used and not (backends_used - {"edge_tts"})
+                else ",".join(sorted(backends_used)) or eff_backend
+            )
+        )
+    )
+    voice_label = (
+        f"doubao_tts:{doubao_stats['voice_id']}"
+        if eff_tts_backend_label == "doubao_tts"
+        else ("mlx_clone:voice_ref" if eff_tts_backend_label == "mlx_clone" else voice)
+    )
+    rate_label = (
+        f"speed={eff_doubao_speed:.2f}"
+        if eff_tts_backend_label == "doubao_tts"
+        else (f"atempo={mlx_atempo:.2f}" if eff_tts_backend_label == "mlx_clone" else rate)
+    )
     voice_meta: dict[str, Any] = {
         "synthesis_mode": "whole_scene_tts_vad_loudnorm_stable_ts",
         "tts_backend": eff_tts_backend_label,
         "alignment_backend": align_res.get("backend"),
         "mlx_stats": mlx_stats,
         "voice_loudness": voice_loudness,
-        "voice": "mlx_clone:voice_ref" if eff_tts_backend_label == "mlx_clone" else voice,
-        "rate": f"atempo={mlx_atempo:.2f}" if eff_tts_backend_label == "mlx_clone" else rate,
+        "voice": voice_label,
+        "rate": rate_label,
         "fps": fps,
         "sample_rate": SAMPLE_RATE,
         "channels": CHANNELS,
@@ -3614,6 +3938,8 @@ def process_storyboard(
     ref_text_path: str | Path | None = None,
     mlx_speed: float = DEFAULT_MLX_SPEED,
     mlx_atempo: float = DEFAULT_MLX_ATEMPO,
+    doubao_voice: str | None = None,
+    doubao_speed: float | None = None,
 ) -> dict[str, Any]:
     """Run v2.1 4-step pipeline: whole-scene TTS -> silero-vad + 15ms afade + loudnorm (-14 LUFS) -> stable-ts align -> en.srt & master mix."""
     sb_path = Path(storyboard_path).resolve()
@@ -3646,6 +3972,12 @@ def process_storyboard(
     eff_voice = str(voice or audio_cfg.get("voice") or DEFAULT_VOICE)
     eff_rate = str(rate or audio_cfg.get("rate") or DEFAULT_RATE)
     eff_backend = _resolve_tts_backend(tts_backend, audio_cfg=audio_cfg)
+    eff_doubao_voice = str(doubao_voice or audio_cfg.get("doubaoVoice") or DEFAULT_DOUBAO_VOICE)
+    eff_doubao_speed = float(
+        doubao_speed
+        if doubao_speed is not None
+        else (audio_cfg.get("doubaoSpeed") if audio_cfg.get("doubaoSpeed") is not None else DEFAULT_DOUBAO_SPEED)
+    )
     eff_default_pause = int(
         default_pause_after_ms
         if default_pause_after_ms is not None
@@ -3742,18 +4074,37 @@ def process_storyboard(
             mlx_specs.append((s_idx, scene_id, tts_text))
 
         # Step 2: Whole-scene TTS synthesis (never per-subtitle-line)
+        doubao_specs = [(s_idx, ps["scene_id"], ps["display_text"]) for s_idx, ps in enumerate(prepped_scenes)]
+        doubao_key_map, doubao_stats = _prepare_doubao_scene_cache(
+            scene_specs=doubao_specs,
+            cache_path=cache_path,
+            backend=eff_backend,
+            doubao_voice=eff_doubao_voice,
+            doubao_speed=eff_doubao_speed,
+        )
+        fallback_mlx_specs = [sp for sp in mlx_specs if sp[0] not in doubao_key_map]
+        mlx_backend_for_remaining = (
+            "mlx_clone" if (eff_backend == "doubao_tts" and fallback_mlx_specs) else eff_backend
+        )
         mlx_key_map, mlx_stats = _prepare_mlx_scene_cache(
-            scene_specs=mlx_specs,
+            scene_specs=fallback_mlx_specs,
             cache_path=cache_path,
             tmp_dir=tmp_dir,
-            backend=eff_backend,
+            backend=mlx_backend_for_remaining,
             ref_audio_path=ref_audio_path,
             ref_text_path=ref_text_path,
             mlx_speed=mlx_speed,
             mlx_atempo=mlx_atempo,
         )
-
-        mlx_fresh_idxs = set(mlx_stats.get("newly_synthesized_indices") or [])
+        if eff_backend == "doubao_tts":
+            mlx_stats["doubao_stats"] = doubao_stats
+            if doubao_stats.get("active_backend") == "doubao_tts":
+                mlx_stats["active_backend"] = "doubao_tts"
+                mlx_stats["tts_elapsed_sec"] = doubao_stats.get("tts_elapsed_sec", 0.0)
+        preferred_key_map = {**mlx_key_map, **doubao_key_map}
+        fresh_idxs = set(mlx_stats.get("newly_synthesized_indices") or []) | set(
+            doubao_stats.get("newly_synthesized_indices") or []
+        )
         vad_specs: list[tuple[str, Path, Path]] = []
         raw_scene_records: list[dict[str, Any]] = []
         for s_idx, ps in enumerate(prepped_scenes):
@@ -3765,9 +4116,9 @@ def process_storyboard(
                 cache_path=cache_path,
                 tmp_dir=tmp_dir,
                 tmp_stem=f"{s_idx:03d}_{ps['safe_scene_stem']}",
-                preferred_hash_key=mlx_key_map.get(s_idx),
+                preferred_hash_key=preferred_key_map.get(s_idx),
             )
-            if s_idx in mlx_fresh_idxs:
+            if s_idx in fresh_idxs:
                 cached = False
             backends_used.add(used_backend)
             if cached:
@@ -4238,7 +4589,29 @@ def process_storyboard(
         total_spoken_chars / max(0.001, speech_ms_total / 1000.0), 3
     )
 
-    eff_tts_backend_label = "mlx_clone" if backends_used == {"mlx_clone"} else ("edge_tts" if "edge_tts" in backends_used and "mlx_clone" not in backends_used else ",".join(sorted(backends_used)) or eff_backend)
+    eff_tts_backend_label = (
+        "doubao_tts"
+        if backends_used == {"doubao_tts"}
+        else (
+            "mlx_clone"
+            if backends_used == {"mlx_clone"}
+            else (
+                "edge_tts"
+                if "edge_tts" in backends_used and not (backends_used - {"edge_tts"})
+                else ",".join(sorted(backends_used)) or eff_backend
+            )
+        )
+    )
+    voice_label = (
+        f"doubao_tts:{doubao_stats['voice_id']}"
+        if eff_tts_backend_label == "doubao_tts"
+        else ("mlx_clone:voice_ref" if eff_tts_backend_label == "mlx_clone" else eff_voice)
+    )
+    rate_label = (
+        f"speed={eff_doubao_speed:.2f}"
+        if eff_tts_backend_label == "doubao_tts"
+        else (f"atempo={mlx_atempo:.2f}" if eff_tts_backend_label == "mlx_clone" else eff_rate)
+    )
     voice_meta: dict[str, Any] = {
         "synthesis_mode": "whole_scene_tts_vad_loudnorm_stable_ts",
         "tts_backend": eff_tts_backend_label,
@@ -4246,8 +4619,8 @@ def process_storyboard(
         "mlx_stats": mlx_stats,
         "voice_loudness": voice_loudness,
         "episode_id": episode_id,
-        "voice": "mlx_clone:voice_ref" if eff_tts_backend_label == "mlx_clone" else eff_voice,
-        "rate": f"atempo={mlx_atempo:.2f}" if eff_tts_backend_label == "mlx_clone" else eff_rate,
+        "voice": voice_label,
+        "rate": rate_label,
         "fps": eff_fps,
         "sample_rate": SAMPLE_RATE,
         "channels": CHANNELS,
@@ -4717,7 +5090,9 @@ def main() -> int:
         help="Directory with 8 standard micro-SFX WAV files",
     )
     parser.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR, help="MD5 TTS cache directory")
-    parser.add_argument("--tts-backend", default=None, choices=["mlx_clone", "edge_tts", "mlx", "edge"], help="TTS backend override (default: mlx_clone with auto fallback to edge_tts)")
+    parser.add_argument("--tts-backend", default=None, choices=["mlx_clone", "doubao_tts", "edge_tts", "mlx", "doubao", "seed_tts", "edge"], help="TTS backend override (default: mlx_clone with auto fallback to edge_tts)")
+    parser.add_argument("--doubao-voice", default=None, help=f"Doubao Seed TTS 3.0 preset name or speaker ID (default: {DEFAULT_DOUBAO_VOICE})")
+    parser.add_argument("--doubao-speed", type=float, default=None, help=f"Doubao Seed TTS 3.0 speed factor (default: audioConfig.doubaoSpeed or {DEFAULT_DOUBAO_SPEED})")
     parser.add_argument("--ref-audio", type=Path, default=None, help=f"Reference wav for mlx_clone (default: {DEFAULT_VOICE_REF_DIR / 'ref.wav'})")
     parser.add_argument("--ref-text", type=Path, default=None, help=f"Reference transcript for mlx_clone (default: {DEFAULT_VOICE_REF_DIR / 'ref.txt'})")
     parser.add_argument("--mlx-speed", type=float, default=DEFAULT_MLX_SPEED, help=f"F5-TTS-MLX duration speed factor (default: {DEFAULT_MLX_SPEED})")
@@ -4790,6 +5165,8 @@ def main() -> int:
             ref_text_path=args.ref_text,
             mlx_speed=args.mlx_speed,
             mlx_atempo=args.mlx_atempo,
+            doubao_voice=args.doubao_voice,
+            doubao_speed=args.doubao_speed,
         )
         vm = result["voice_meta"]
         mr = result["mix_res"]
@@ -4868,6 +5245,8 @@ def main() -> int:
         ref_text_path=args.ref_text,
         mlx_speed=args.mlx_speed,
         mlx_atempo=args.mlx_atempo,
+        doubao_voice=args.doubao_voice,
+        doubao_speed=args.doubao_speed,
     )
     subs = export_subtitles(meta, args.out_dir)
     mix_res = mix_master_audio(
