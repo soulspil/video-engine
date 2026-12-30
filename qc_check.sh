@@ -423,6 +423,29 @@ else:
     print("[WARN] chars_per_sec could not be derived from metadata")
     warns += 1
 
+# 1a. S01 opening hook pace check (warn if > 6.2 字/秒)
+s_list = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+if s_list:
+    s0 = s_list[0] if isinstance(s_list[0], dict) else {}
+    s0_text = str(s0.get("tts_text") or s0.get("narration") or s0.get("text") or "")
+    s0_text = re.sub(r"\{([^|{}]+)\|[^|{}]+\|[^|{}]+\}", r"\1", s0_text)
+    s0_units = len(re.findall(r"[\u4e00-\u9fff]|[A-Za-z0-9]+", s0_text))
+    s0_dur_ms = None
+    if s0.get("speech_start_ms") is not None and s0.get("speech_end_ms") is not None:
+        s0_dur_ms = float(s0["speech_end_ms"]) - float(s0["speech_start_ms"])
+    elif s0.get("audio_end_ms") is not None and s0.get("start_ms") is not None:
+        s0_dur_ms = float(s0["audio_end_ms"]) - float(s0["start_ms"])
+    elif s0.get("end_ms") is not None and s0.get("start_ms") is not None:
+        pause_ms = float(s0.get("pause_after_ms") or 0.0)
+        s0_dur_ms = float(s0["end_ms"]) - float(s0["start_ms"]) - pause_ms
+    if s0_units >= 6 and s0_dur_ms is not None and s0_dur_ms > 200.0:
+        s0_cps = s0_units / (s0_dur_ms / 1000.0)
+        if s0_cps > 6.2:
+            print(f"[WARN] S01 opening pace = {s0_cps:.2f} 字/秒 (> 6.2 字/秒, {s0_units}字 / {s0_dur_ms/1000.0:.2f}s)")
+            warns += 1
+        else:
+            print(f"[OK] S01 opening pace = {s0_cps:.2f} 字/秒 (<= 6.2 字/秒, {s0_units}字 / {s0_dur_ms/1000.0:.2f}s)")
+
 # 1b. v2.1 Voice Loudness (-14 LUFS +-1), VAD intra-scene gap <=300ms, and en.srt check
 vl = data.get("voice_loudness")
 if isinstance(vl, dict) and vl.get("output_lufs") is not None:

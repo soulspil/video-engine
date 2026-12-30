@@ -106,6 +106,10 @@ DOUBAO_VOICE_DEFAULT_SPEED_MAP: dict[str, float] = {
     "multi_male_youyoujunzi_v3_uranus_bigtts": 1.06,  # 悠悠君子 3.0 (实测去标点 5.12 字/s，含幕间停顿净语速 ~4.85)
     "multi_female_mizai_v3_uranus_bigtts": 1.06,  # 黑猫侦探社咪仔 3.0 (实测去标点 4.96 字/s，含幕间停顿净语速 ~4.70)
 }
+DOUBAO_S01_MAX_CPS: float = 6.0
+DOUBAO_S01_TARGET_CPS: float = 5.4
+DOUBAO_S01_MIN_UNITS: int = 6
+DOUBAO_S01_MIN_SPEED: float = 0.85
 DEFAULT_INTRO_MS = 0
 DEFAULT_STORYBOARD_INTRO_MS = 0
 DEFAULT_PAUSE_AFTER_MS = 300
@@ -1047,6 +1051,82 @@ def _prepare_doubao_scene_cache(
             tmp_json.replace(p["out_json"])
             key_map[p["idx"]] = p["hash_key"]
             stats["newly_synthesized_indices"].append(p["idx"])
+
+            # Guard against Doubao TTS 3.0 rushing short S01 opening hooks.
+            if p["idx"] == 0 and duration_ms > 0:
+                units = _count_spoken_units(p["text"])
+                raw_cps = units / (duration_ms / 1000.0)
+                if units >= DOUBAO_S01_MIN_UNITS and raw_cps > DOUBAO_S01_MAX_CPS:
+                    retry_speed = max(
+                        DOUBAO_S01_MIN_SPEED,
+                        min(
+                            round(float(doubao_speed) * 0.90, 2),
+                            round(float(doubao_speed) * (DOUBAO_S01_TARGET_CPS / raw_cps), 2),
+                        ),
+                    )
+                    if retry_speed < float(doubao_speed):
+                        retry_hkey = _doubao_scene_cache_key(p["text"], voice_id, retry_speed, doubao_model)
+                        retry_mp3 = cache_path / f"{retry_hkey}.mp3"
+                        retry_json = cache_path / f"{retry_hkey}.json"
+                        retry_duration_ms = 0.0
+                        if retry_mp3.is_file() and retry_mp3.stat().st_size > 0 and retry_json.is_file():
+                            try:
+                                rmeta = json.loads(retry_json.read_text(encoding="utf-8"))
+                                retry_duration_ms = float(rmeta.get("duration_ms") or 0.0)
+                            except Exception:  # noqa: BLE001
+                                retry_duration_ms = 0.0
+                        else:
+                            print(
+                                f"[DOUBAO TTS]    S01 opening pace too fast ({raw_cps:.2f} 字/s > {DOUBAO_S01_MAX_CPS:.1f}); "
+                                f"retrying at speed={retry_speed:.2f}..."
+                            )
+                            try:
+                                r_bytes, r_boundaries = _synthesize_doubao_tts_streaming(
+                                    api_key=api_key,
+                                    voice_id=voice_id,
+                                    text=p["text"],
+                                    speed=retry_speed,
+                                    model_id=doubao_model,
+                                )
+                                r_tmp_mp3 = retry_mp3.with_suffix(".mp3.tmp")
+                                r_tmp_mp3.write_bytes(r_bytes)
+                                r_tmp_mp3.replace(retry_mp3)
+                                r_probe = _probe_audio(retry_mp3)
+                                r_dur_s = float((r_probe.get("format") or {}).get("duration") or r_probe.get("duration") or 0.0)
+                                retry_duration_ms = round(r_dur_s * 1000.0, 3)
+                                r_payload = {
+                                    "hash_key": retry_hkey,
+                                    "tts_backend": "doubao_tts",
+                                    "model_id": doubao_model,
+                                    "voice_id": voice_id,
+                                    "speed": float(retry_speed),
+                                    "tts_text": p["text"],
+                                    "duration_ms": retry_duration_ms,
+                                    "word_boundaries": r_boundaries,
+                                    "s01_pace_retry_from": p["hash_key"],
+                                }
+                                r_tmp_json = retry_json.with_suffix(".json.tmp")
+                                r_tmp_json.write_text(json.dumps(r_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                                r_tmp_json.replace(retry_json)
+                            except Exception as r_exc:  # noqa: BLE001
+                                retry_mp3.unlink(missing_ok=True)
+                                retry_json.unlink(missing_ok=True)
+                                retry_duration_ms = 0.0
+                                print(f"[WARN] Doubao TTS S01 slow-down retry failed ({r_exc}); keeping original.", file=sys.stderr)
+                        if retry_duration_ms > duration_ms:
+                            retry_cps = units / (retry_duration_ms / 1000.0)
+                            key_map[p["idx"]] = retry_hkey
+                            stats["s01_speed_override"] = {
+                                "base_speed": float(doubao_speed),
+                                "retry_speed": float(retry_speed),
+                                "raw_cps": round(raw_cps, 2),
+                                "retry_cps": round(retry_cps, 2),
+                                "duration_ms": retry_duration_ms,
+                            }
+                            print(
+                                f"[DOUBAO TTS]    S01 retry pace: {retry_cps:.2f} 字/s "
+                                f"({retry_duration_ms:.0f}ms, speed={retry_speed:.2f})"
+                            )
         except Exception as exc:  # noqa: BLE001
             failed_any = True
             p["out_mp3"].unlink(missing_ok=True)
