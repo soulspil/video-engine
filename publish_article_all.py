@@ -26,6 +26,7 @@ PLATFORM_SPECS = [
     ("youtube", ENGINE_DIR / "publish_youtube_post.py", "youtube-post-{stem}.json"),
     ("douyin", ENGINE_DIR / "publish_douyin_note.py", "douyin-{stem}.json"),
     ("baijiahao", ENGINE_DIR / "publish_baijiahao_article.py", "baijiahao-{stem}.json"),
+    ("weixin", ENGINE_DIR / "publish_weixin_article.py", "weixin-{stem}.json"),
 ]
 
 AI_DISCLOSURE_LINE = "注：本文含 AI 生成内容，仅供参考。"
@@ -558,11 +559,13 @@ def write_unified_article_receipt(md_path: Path, summary: dict[str, Any]) -> Pat
     tt_fin = tt.get("finalize") if isinstance(tt.get("finalize"), dict) else {}
     yt = platforms.get("youtube") if isinstance(platforms.get("youtube"), dict) else {}
     bjh = platforms.get("baijiahao") if isinstance(platforms.get("baijiahao"), dict) else {}
+    wx = platforms.get("weixin") if isinstance(platforms.get("weixin"), dict) else {}
 
     pgc_id = str(tt.get("pgc_id") or tt_fin.get("pgc_id") or "").strip()
     toutiao_url = str(tt.get("url") or tt_fin.get("url") or "").strip()
     post_url = str(yt.get("post_url") or yt.get("url") or "").strip()
     baijiahao_url = str(bjh.get("url") or "").strip()
+    weixin_url = str(wx.get("url") or "").strip()
 
     receipt_path = md_path.with_suffix(".receipt.json")
     payload = {
@@ -572,6 +575,7 @@ def write_unified_article_receipt(md_path: Path, summary: dict[str, Any]) -> Pat
         "toutiao_url": toutiao_url,
         "post_url": post_url,
         "baijiahao_url": baijiahao_url,
+        "weixin_url": weixin_url,
         "platforms": {
             name: {
                 k: v
@@ -598,7 +602,7 @@ def main() -> int:
     parser.add_argument("--tags", default="", help="Optional comma-separated tags appended when converting --html.")
     parser.add_argument("--skip-lint", action="store_true", help="Skip script_lint.py check.")
     parser.add_argument("--skip-html", action="store_true", help="Skip export_article_html.py.")
-    parser.add_argument("--platforms", default="toutiao,youtube,douyin,baijiahao", help="Comma-separated platforms.")
+    parser.add_argument("--platforms", default="toutiao,youtube,douyin,baijiahao,weixin", help="Comma-separated platforms.")
     parser.add_argument("--headless", action="store_true", default=True, help="Run browsers headlessly (default: True).")
     parser.add_argument("--headed", dest="headless", action="store_false", help="Run visible browsers.")
     parser.add_argument("--dry-run", action="store_true", help="Dry-run without publishing or modifying HTML/snapshots.")
