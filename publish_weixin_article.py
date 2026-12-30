@@ -39,7 +39,7 @@ def _fit_weixin_title(title: str, limit: int = WECHAT_TITLE_LIMIT) -> str:
 def build_weixin_html(
     md_path: Path,
     *,
-    embed_data_uri: bool = True,
+    embed_data_uri: bool = False,
     keep_trailing_tags: bool = False,
 ) -> tuple[str, str, int, list[str]]:
     """Build a minimal HTML document containing only inline-styled article body HTML.
@@ -136,7 +136,8 @@ def main() -> int:
     parser.add_argument("--cover", default=None, help="Cover image path or URL (defaults to first local image).")
     parser.add_argument("--token", default=None, help="Wechatsync MCP token (or WECHATSYNC_TOKEN / ~/.config/wechatsync/token).")
     parser.add_argument("--timeout", type=int, default=30000, help="Extension bridge timeout in ms (default: 30000).")
-    parser.add_argument("--local-img-upload", action="store_true", help="Let @wechatsync/cli upload local image files instead of embedding data URIs.")
+    parser.add_argument("--local-img-upload", action="store_true", help="Deprecated no-op; local file upload is now the default to prevent WeChat stripping base64 data URIs.")
+    parser.add_argument("--embed-data-uri", action="store_true", help="Opt in to embedding base64 data URIs instead of uploading local image files.")
     parser.add_argument("--keep-tags", action="store_true", help="Keep trailing #hashtag line in WeChat article body.")
     parser.add_argument("--check-auth", action="store_true", help="Only check WeChat Official Account login status via Wechatsync.")
     parser.add_argument("--keep-receipt", action="store_true", help="Keep weixin-*.json receipt file after success.")
@@ -171,7 +172,7 @@ def main() -> int:
 
     extracted_title, html_doc, img_count, html_missing = build_weixin_html(
         md_path,
-        embed_data_uri=not args.local_img_upload,
+        embed_data_uri=args.embed_data_uri,
         keep_trailing_tags=args.keep_tags,
     )
     if html_missing:
@@ -193,7 +194,7 @@ def main() -> int:
             "title_len": len(title),
             "cover": cover,
             "images": img_count,
-            "image_transport": "local_upload" if args.local_img_upload else "data_uri",
+            "image_transport": "data_uri" if args.embed_data_uri else "local_upload",
             "html_bytes": len(html_doc.encode("utf-8")),
             "has_toolbar": "copy-btn" in html_doc or "一键复制全文" in html_doc,
             "has_script": "<script" in html_doc.lower(),
