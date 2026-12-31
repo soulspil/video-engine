@@ -126,7 +126,7 @@ def run_cmd(cmd: list[str], dry_run: bool = False) -> None:
 def build_gpu_candidates(primary_gpu: str, fallback_gpus: str | None) -> list[str]:
     primary = primary_gpu.strip().upper()
     if fallback_gpus is None:
-        extras = ["A100"] if primary == "L4" else []
+        extras = ["G4", "A100"] if primary == "L4" else []
     else:
         extras = [g.strip().upper() for g in fallback_gpus.split(",") if g.strip()]
 
@@ -366,7 +366,7 @@ def main() -> int:
     parser.add_argument(
         "--fallback-gpus",
         default=None,
-        help="Comma-separated fallback GPUs on 503/capacity error (default: A100 when --gpu L4; pass '' to disable)",
+        help="Comma-separated fallback GPUs on 503/capacity error (default: G4,A100 when --gpu L4; pass '' to disable)",
     )
     parser.add_argument(
         "--alloc-retries",

@@ -213,12 +213,22 @@ def _to_pil_frame(frame: Any) -> Any:
     return Image.fromarray(arr)
 
 
+def select_torch_dtype() -> Any:
+    """Use bfloat16 on Ampere+ (L4/A100/G4) and float16 on older GPUs (T4) to avoid slow/broken emulation."""
+    import torch
+
+    if torch.cuda.is_available() and hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported():
+        return torch.bfloat16
+    return torch.float16
+
+
 def generate_images(items: list[dict], out_root: Path, ocr_reader: Any | None) -> list[dict]:
     import torch
     from diffusers import FluxPipeline
 
-    print(f"[REMOTE] Loading image pipeline: {IMAGE_MODEL}")
-    pipe = FluxPipeline.from_pretrained(IMAGE_MODEL, torch_dtype=torch.bfloat16)
+    dtype = select_torch_dtype()
+    print(f"[REMOTE] Loading image pipeline: {IMAGE_MODEL} (dtype={dtype})")
+    pipe = FluxPipeline.from_pretrained(IMAGE_MODEL, torch_dtype=dtype)
     pipe.enable_model_cpu_offload()
 
     max_attempts = 1 + REMOTE_RETRIES
@@ -307,9 +317,10 @@ def generate_brolls(items: list[dict], out_dir: Path, ocr_reader: Any | None) ->
     from diffusers.utils import export_to_video
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[REMOTE] Loading video pipeline: {VIDEO_MODEL}")
+    dtype = select_torch_dtype()
+    print(f"[REMOTE] Loading video pipeline: {VIDEO_MODEL} (dtype={dtype})")
     vae = AutoencoderKLWan.from_pretrained(VIDEO_MODEL, subfolder="vae", torch_dtype=torch.float32)
-    pipe = WanPipeline.from_pretrained(VIDEO_MODEL, vae=vae, torch_dtype=torch.bfloat16)
+    pipe = WanPipeline.from_pretrained(VIDEO_MODEL, vae=vae, torch_dtype=dtype)
     pipe.enable_model_cpu_offload()
 
     base_neg_prompt = (
@@ -407,18 +418,19 @@ def generate_brolls_i2v(items: list[dict], out_dir: Path, ocr_reader: Any | None
     from diffusers.utils import export_to_video
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    dtype = select_torch_dtype()
     family = select_i2v_pipeline_family(I2V_MODEL)
-    print(f"[REMOTE] Loading I2V pipeline ({family}): {I2V_MODEL}")
+    print(f"[REMOTE] Loading I2V pipeline ({family}): {I2V_MODEL} (dtype={dtype})")
     if family == "wan":
         from diffusers import AutoencoderKLWan, WanImageToVideoPipeline
 
         vae = AutoencoderKLWan.from_pretrained(I2V_MODEL, subfolder="vae", torch_dtype=torch.float32)
-        pipe = WanImageToVideoPipeline.from_pretrained(I2V_MODEL, vae=vae, torch_dtype=torch.bfloat16)
+        pipe = WanImageToVideoPipeline.from_pretrained(I2V_MODEL, vae=vae, torch_dtype=dtype)
     else:
         from diffusers import LTXImageToVideoPipeline
 
         vae = None
-        pipe = LTXImageToVideoPipeline.from_pretrained(I2V_MODEL, torch_dtype=torch.bfloat16)
+        pipe = LTXImageToVideoPipeline.from_pretrained(I2V_MODEL, torch_dtype=dtype)
     pipe.enable_model_cpu_offload()
 
     base_neg_prompt = (
