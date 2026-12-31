@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""One-command offline asset factory: scan recent video topic gaps -> generate on Colab Pro -> register into static_bank.
+"""One-command offline asset factory: scan recent video/article gaps -> generate on Colab Pro -> register.
 
 Examples:
-  colab-assets                          # Scan last 30 days (limit 8), run on Colab Pro L4, upscale & register
-  colab-assets --dry-run                # Preview discovered gaps & exact Colab CLI commands (0 GPU cost)
-  colab-assets --kind image_bank --limit 10 --gpu L4
+  colab-assets                              # Scan last 30 days (video gaps + quarantine backfill)
+  colab-assets --dry-run                    # Preview discovered gaps & exact Colab CLI commands (0 GPU cost)
+  colab-assets --kind article_covers --limit 10 --drive-cache
+  colab-assets --kind all --limit 12 --gpu L4 --drive-cache
   colab-assets --kind broll_bank --limit 4 --gpu A100
 """
 
@@ -30,16 +31,17 @@ def resolve_python() -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="colab-assets",
-        description="One-command offline Colab Pro asset refresh (scan topic gaps -> GPU generate -> upscale/transcode -> register)",
+        description="One-command offline Colab Pro asset refresh (scan topic gaps -> GPU generate -> remote QC -> register)",
     )
-    parser.add_argument("--days", type=int, default=30, help="Scan episodes from the last N days (0 = all, default: 30)")
+    parser.add_argument("--days", type=int, default=30, help="Scan episodes/articles from the last N days (0 = all, default: 30)")
     parser.add_argument("--limit", type=int, default=8, help="Max assets to generate in one batch (default: 8)")
     parser.add_argument(
         "--kind",
-        choices=("image_bank", "broll_bank", "both"),
+        choices=("image_bank", "broll_bank", "both", "article_covers", "all"),
         default="both",
         help="Target asset bank (default: both)",
     )
+    parser.add_argument("--no-quarantine", action="store_true", help="Skip P0 backfill for quarantine_garbled_text/ PNGs")
     parser.add_argument("--gpu", default="L4", help="Colab Pro GPU type: T4, L4, A100 (default: L4)")
     parser.add_argument(
         "--fallback-gpus",
@@ -60,11 +62,20 @@ def main() -> int:
     )
     parser.add_argument("--session", default="media-assets", help="Colab session name (default: media-assets)")
     parser.add_argument("--plan", type=Path, default=DEFAULT_PLAN, help="Asset plan JSON path")
-    parser.add_argument("--skip-scan", action="store_true", help="Reuse existing --plan JSON without re-scanning episodes")
+    parser.add_argument("--skip-scan", action="store_true", help="Reuse existing --plan JSON without re-scanning")
     parser.add_argument("--plan-only", action="store_true", help="Only generate --plan JSON and exit before calling Colab")
-    parser.add_argument("--no-register", action="store_true", help="Download assets without modifying manifest.json")
-    parser.add_argument("--no-upscale", action="store_true", help="Skip local 2x Real-ESRGAN upscale for generated images")
-    parser.add_argument("--no-audit", action="store_true", help="Skip automatic static_bank quality audit & prune after registration")
+    parser.add_argument("--no-register", action="store_true", help="Download assets without modifying manifests")
+    parser.add_argument("--no-upscale", action="store_true", help="Skip local 2x Real-ESRGAN upscale for image_bank")
+    parser.add_argument("--no-audit", action="store_true", help="Skip automatic static_bank quality audit & prune")
+    parser.add_argument(
+        "--drive-cache",
+        action="store_true",
+        help="Mount Google Drive on Colab and cache HuggingFace model weights across runs",
+    )
+    parser.add_argument("--drive-cache-dir", default=None, help="Override remote HuggingFace cache directory on Drive")
+    parser.add_argument("--no-remote-qc", action="store_true", help="Disable remote luminance/contrast/motion QC")
+    parser.add_argument("--no-remote-ocr", action="store_true", help="Disable remote EasyOCR pseudo-text gate")
+    parser.add_argument("--remote-retries", type=int, default=1, help="Remote QC re-roll retries per item (default: 1)")
     parser.add_argument("--image-model", default=None, help="Override HuggingFace image model ID")
     parser.add_argument("--video-model", default=None, help="Override HuggingFace video model ID")
     parser.add_argument("--dry-run", action="store_true", help="Scan gaps and print Colab commands without spinning up GPU")
@@ -86,6 +97,8 @@ def main() -> int:
             "--out",
             str(plan_path),
         ]
+        if args.no_quarantine:
+            scan_cmd.append("--no-quarantine")
         subprocess.run(scan_cmd, check=True)
 
     if args.plan_only:
@@ -102,6 +115,8 @@ def main() -> int:
         str(args.alloc_retries),
         "--retry-wait",
         str(args.retry_wait),
+        "--remote-retries",
+        str(args.remote_retries),
         "--session",
         args.session,
     ]
@@ -113,6 +128,14 @@ def main() -> int:
         batch_cmd.append("--no-upscale")
     if args.no_audit:
         batch_cmd.append("--no-audit")
+    if args.drive_cache:
+        batch_cmd.append("--drive-cache")
+    if args.drive_cache_dir:
+        batch_cmd.extend(["--drive-cache-dir", args.drive_cache_dir])
+    if args.no_remote_qc:
+        batch_cmd.append("--no-remote-qc")
+    if args.no_remote_ocr:
+        batch_cmd.append("--no-remote-ocr")
     if args.image_model:
         batch_cmd.extend(["--image-model", args.image_model])
     if args.video_model:

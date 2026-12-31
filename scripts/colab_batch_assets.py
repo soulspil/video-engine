@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Local orchestrator for offline Google Colab Pro batch asset generation.
 
-Workflow (100% decoupled from daily 09:45 / 19:00 unattended video cron):
-  1. Run `scan_static_bank_gaps.py` -> produces `asset_plan.json` (review/edit prompts freely)
+Workflow (100% decoupled from daily 09:30 / 10:00 / 18:30 / 19:30 unattended cron):
+  1. Run `scan_static_bank_gaps.py` -> produces `asset_plan.json` (pure-English zero-text prompts)
   2. Run `colab_batch_assets.py asset_plan.json --gpu L4 --register`
      - Provisions a Colab Pro GPU session (`colab new`)
-     - Installs diffusers/accelerate on the remote VM
+     - Optionally mounts Google Drive (`--drive-cache`) to cache HuggingFace weights
+     - Installs diffusers/accelerate (+ optional `easyocr` for remote pseudo-text QC)
      - Uploads `asset_plan.json` and `colab_remote_worker.py`
-     - Runs `colab exec` on L4/A100 GPU
+     - Runs `colab exec` on L4/A100 GPU with remote QC + auto re-roll
      - Downloads `/content/out_assets.tar.gz`
      - ALWAYS stops the remote Colab session in a `finally:` block to avoid burning compute units
-     - Locally post-processes images (optional 2x Real-ESRGAN -> 1536x2688 PNG) and B-rolls
-       (FFmpeg -> 1080x1920 60fps silent H.264 + exact durationSec) and registers into manifest.json.
+     - Locally post-processes `image_bank`, `article_covers`, and `broll_bank` and updates manifests.
 """
 
 from __future__ import annotations
@@ -28,12 +28,16 @@ import time
 from pathlib import Path
 
 VIDEO_ENGINE_DIR = Path(__file__).resolve().parent.parent
+MEDIAS_DIR = VIDEO_ENGINE_DIR.parent
 PUBLIC_DIR = VIDEO_ENGINE_DIR / "public"
 STATIC_BANK_DIR = PUBLIC_DIR / "assets" / "static_bank"
 MANIFEST_PATH = STATIC_BANK_DIR / "manifest.json"
+ARTICLE_COVERS_DIR = MEDIAS_DIR / "assets" / "article_covers"
+ARTICLE_COVERS_MANIFEST_PATH = ARTICLE_COVERS_DIR / "manifest.json"
 REMOTE_WORKER = Path(__file__).resolve().parent / "colab_remote_worker.py"
 UPSCALER_SCRIPT = Path(__file__).resolve().parent / "upscale_image_bank.py"
 AUDIT_SCRIPT = Path(__file__).resolve().parent / "audit_static_bank.py"
+DEFAULT_DRIVE_CACHE_DIR = "/content/drive/MyDrive/tech_watchtower_hf_cache"
 
 RETRYABLE_ALLOC_MARKERS = (
     "503",
@@ -74,7 +78,7 @@ def resolve_hf_token() -> str | None:
     if env_file.is_file():
         for raw_line in env_file.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
-            if not line or line.startswith("#"): 
+            if not line or line.startswith("#"):
                 continue
             if line.startswith("export "):
                 line = line[len("export "):].strip()
@@ -236,12 +240,28 @@ def normalize_video_to_broll(src_mp4: Path, dst_mp4: Path) -> float:
     return probe_duration_sec(dst_mp4)
 
 
-def register_assets(extracted_dir: Path, register_manifest: bool, upscale_images: bool) -> None:
+def register_assets(
+    extracted_dir: Path,
+    register_manifest: bool,
+    upscale_images: bool,
+    static_manifest_path: Path = MANIFEST_PATH,
+    article_covers_dir: Path = ARTICLE_COVERS_DIR,
+    article_covers_manifest_path: Path = ARTICLE_COVERS_MANIFEST_PATH,
+) -> dict[str, int]:
     remote_manifest_path = extracted_dir / "out_assets" / "remote_manifest.json"
     if not remote_manifest_path.is_file():
         raise FileNotFoundError(f"Missing remote_manifest.json in {extracted_dir}")
     remote_items = json.loads(remote_manifest_path.read_text(encoding="utf-8")).get("items", [])
-    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+
+    static_manifest = json.loads(static_manifest_path.read_text(encoding="utf-8")) if static_manifest_path.is_file() else {}
+    covers_manifest = (
+        json.loads(article_covers_manifest_path.read_text(encoding="utf-8"))
+        if article_covers_manifest_path.is_file()
+        else {"covers": []}
+    )
+    static_dirty = False
+    covers_dirty = False
+    counts = {"image_bank": 0, "broll_bank": 0, "article_covers": 0, "qc_pass": 0, "qc_warn": 0}
 
     for item in remote_items:
         kind = item["kind"]
@@ -251,14 +271,24 @@ def register_assets(extracted_dir: Path, register_manifest: bool, upscale_images
             print(f"[WARN] Missing downloaded file: {src}", file=sys.stderr)
             continue
 
+        if item.get("qc_status") == "WARN":
+            counts["qc_warn"] += 1
+            print(
+                f"[WARN][REMOTE-QC] {asset_id} finished with warnings "
+                f"reasons={item.get('qc_reasons')} ocr={item.get('ocr_hits')}",
+                file=sys.stderr,
+            )
+        else:
+            counts["qc_pass"] += 1
+
         if kind == "image_bank":
-            dst = STATIC_BANK_DIR / "image_bank" / f"{asset_id}.png"
+            dst = static_manifest_path.parent / "image_bank" / f"{asset_id}.png"
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
             if upscale_images and UPSCALER_SCRIPT.is_file():
                 subprocess.run([sys.executable, str(UPSCALER_SCRIPT), str(dst)], check=True)
             if register_manifest:
-                bank = [x for x in manifest.get("image_bank", []) if x.get("id") != asset_id]
+                bank = [x for x in static_manifest.get("image_bank", []) if x.get("id") != asset_id]
                 entry = {
                     "id": asset_id,
                     "path": f"assets/static_bank/image_bank/{asset_id}.png",
@@ -269,14 +299,34 @@ def register_assets(extracted_dir: Path, register_manifest: bool, upscale_images
                 if item.get("source_episode"):
                     entry["source_episode"] = item["source_episode"]
                 bank.append(entry)
-                manifest["image_bank"] = bank
+                static_manifest["image_bank"] = bank
+                static_dirty = True
+            counts["image_bank"] += 1
             print(f"[OK] Imported image_bank -> {dst}")
 
+        elif kind == "article_covers":
+            dst = article_covers_dir / f"{asset_id}.png"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            if register_manifest:
+                covers = [x for x in covers_manifest.get("covers", []) if x.get("id") != asset_id]
+                covers.append(
+                    {
+                        "id": asset_id,
+                        "file": f"{asset_id}.png",
+                        "tags": item.get("tags", []),
+                    }
+                )
+                covers_manifest["covers"] = covers
+                covers_dirty = True
+            counts["article_covers"] += 1
+            print(f"[OK] Imported article_covers -> {dst}")
+
         elif kind == "broll_bank":
-            dst = STATIC_BANK_DIR / "broll_bank" / f"{asset_id}.mp4"
+            dst = static_manifest_path.parent / "broll_bank" / f"{asset_id}.mp4"
             dur = normalize_video_to_broll(src, dst)
             if register_manifest:
-                bank = [x for x in manifest.get("broll_bank", []) if x.get("id") != asset_id]
+                bank = [x for x in static_manifest.get("broll_bank", []) if x.get("id") != asset_id]
                 entry = {
                     "id": asset_id,
                     "path": f"assets/static_bank/broll_bank/{asset_id}.mp4",
@@ -288,12 +338,25 @@ def register_assets(extracted_dir: Path, register_manifest: bool, upscale_images
                 if item.get("source_episode"):
                     entry["source_episode"] = item["source_episode"]
                 bank.append(entry)
-                manifest["broll_bank"] = bank
+                static_manifest["broll_bank"] = bank
+                static_dirty = True
+            counts["broll_bank"] += 1
             print(f"[OK] Imported broll_bank -> {dst} (durationSec={dur})")
 
-    if register_manifest:
-        MANIFEST_PATH.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"[OK] Updated {MANIFEST_PATH}")
+    if static_dirty:
+        static_manifest_path.write_text(json.dumps(static_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"[OK] Updated {static_manifest_path}")
+    if covers_dirty:
+        article_covers_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        article_covers_manifest_path.write_text(
+            json.dumps(covers_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"[OK] Updated {article_covers_manifest_path}")
+    print(
+        f"[SUMMARY] image_bank={counts['image_bank']}, broll_bank={counts['broll_bank']}, "
+        f"article_covers={counts['article_covers']}, remote_qc_pass={counts['qc_pass']}, remote_qc_warn={counts['qc_warn']}"
+    )
+    return counts
 
 
 def main() -> int:
@@ -318,9 +381,27 @@ def main() -> int:
         help="Base wait seconds before retrying `colab new` (default: 15)",
     )
     parser.add_argument("--session", default="media-assets", help="Colab session name (default: media-assets)")
-    parser.add_argument("--register", action="store_true", help="Copy outputs to static_bank/ and update manifest.json")
-    parser.add_argument("--no-upscale", action="store_true", help="Skip local 2x Real-ESRGAN upscale for generated images")
-    parser.add_argument("--no-audit", action="store_true", help="Skip automatic static_bank quality audit & prune after registration")
+    parser.add_argument("--register", action="store_true", help="Copy outputs to asset banks and update manifests")
+    parser.add_argument("--no-upscale", action="store_true", help="Skip local 2x Real-ESRGAN upscale for image_bank")
+    parser.add_argument("--no-audit", action="store_true", help="Skip automatic static_bank quality audit & prune")
+    parser.add_argument(
+        "--drive-cache",
+        action="store_true",
+        help="Mount Google Drive on Colab and persist HuggingFace model weights across runs",
+    )
+    parser.add_argument(
+        "--drive-cache-dir",
+        default=DEFAULT_DRIVE_CACHE_DIR,
+        help=f"Remote HuggingFace cache path on mounted Drive (default: {DEFAULT_DRIVE_CACHE_DIR})",
+    )
+    parser.add_argument("--no-remote-qc", action="store_true", help="Disable remote luminance/contrast/motion QC")
+    parser.add_argument("--no-remote-ocr", action="store_true", help="Disable remote EasyOCR pseudo-text gate")
+    parser.add_argument(
+        "--remote-retries",
+        type=int,
+        default=1,
+        help="Automatic remote re-roll retries per item on QC/OCR failure (default: 1)",
+    )
     parser.add_argument("--image-model", default=None, help="Override HuggingFace image model ID on Colab")
     parser.add_argument("--video-model", default=None, help="Override HuggingFace video model ID on Colab")
     parser.add_argument("--exec-timeout", type=float, default=0.0, help="colab exec idle timeout seconds (0 = no limit, default 0)")
@@ -342,9 +423,15 @@ def main() -> int:
     colab = resolve_colab_bin()
     gpu_candidates = build_gpu_candidates(args.gpu, args.fallback_gpus)
     has_video = any(x.get("kind") == "broll_bank" for x in items)
+    has_static_bank = any(x.get("kind") in ("image_bank", "broll_bank") for x in items)
+    use_remote_qc = not args.no_remote_qc
+    use_remote_ocr = use_remote_qc and not args.no_remote_ocr
+
     pip_pkgs = ["diffusers", "transformers", "accelerate", "safetensors", "sentencepiece"]
     if has_video:
         pip_pkgs.extend(["imageio", "imageio-ffmpeg", "ftfy"])
+    if use_remote_ocr:
+        pip_pkgs.append("easyocr")
 
     session = args.session
     with tempfile.TemporaryDirectory(prefix="colab_assets_") as tmp_dir:
@@ -363,6 +450,8 @@ def main() -> int:
                 dry_run=args.dry_run,
             )
             started = True
+            if args.drive_cache:
+                run_cmd([colab, "drivemount", "-s", session, "/content/drive"], dry_run=args.dry_run)
             run_cmd([colab, "install", "-s", session, *pip_pkgs], dry_run=args.dry_run)
             run_cmd([colab, "upload", "-s", session, str(plan_path), "/content/asset_plan.json"], dry_run=args.dry_run)
             run_cmd([colab, "upload", "-s", session, str(REMOTE_WORKER), "/content/colab_remote_worker.py"], dry_run=args.dry_run)
@@ -375,6 +464,11 @@ def main() -> int:
                     "[WARN] Local HF_TOKEN not set; gated HuggingFace models (e.g. FLUX.1-schnell) may return 401.",
                     file=sys.stderr,
                 )
+            if args.drive_cache:
+                exec_cmd.extend(["--env", f"COLAB_DRIVE_CACHE={args.drive_cache_dir}"])
+            exec_cmd.extend(["--env", f"COLAB_REMOTE_QC={'1' if use_remote_qc else '0'}"])
+            exec_cmd.extend(["--env", f"COLAB_REMOTE_OCR={'1' if use_remote_ocr else '0'}"])
+            exec_cmd.extend(["--env", f"COLAB_REMOTE_RETRIES={max(0, args.remote_retries)}"])
             if args.image_model:
                 exec_cmd.extend(["--env", f"COLAB_IMAGE_MODEL={args.image_model}"])
             if args.video_model:
@@ -391,16 +485,18 @@ def main() -> int:
         if args.dry_run:
             print(
                 f"[DRY-RUN] Plan has {len(items)} items "
-                f"(register={args.register}, upscale={not args.no_upscale}, audit={args.register and not args.no_audit})."
+                f"(register={args.register}, upscale={not args.no_upscale}, "
+                f"drive_cache={args.drive_cache}, remote_qc={use_remote_qc}, remote_ocr={use_remote_ocr}, "
+                f"audit={args.register and not args.no_audit and has_static_bank})."
             )
-            if args.register and not args.no_audit and AUDIT_SCRIPT.is_file():
+            if args.register and not args.no_audit and has_static_bank and AUDIT_SCRIPT.is_file():
                 print(f"[DRY-RUN] {sys.executable} {AUDIT_SCRIPT} --banks image_bank,broll_bank,intro_bg --prune")
             return 0
 
         with tarfile.open(local_archive, "r:gz") as tar:
             tar.extractall(tmp_path)
         register_assets(tmp_path, register_manifest=args.register, upscale_images=not args.no_upscale)
-        if args.register and not args.no_audit and AUDIT_SCRIPT.is_file():
+        if args.register and not args.no_audit and has_static_bank and AUDIT_SCRIPT.is_file():
             run_cmd([sys.executable, str(AUDIT_SCRIPT), "--banks", "image_bank,broll_bank,intro_bg", "--prune"])
 
     return 0
