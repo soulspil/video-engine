@@ -14,7 +14,7 @@ VIDEO_ENGINE_DIR = Path(__file__).resolve().parent.parent
 if str(VIDEO_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(VIDEO_ENGINE_DIR))
 
-from scripts import colab_batch_assets, colab_remote_worker, scan_static_bank_gaps  # noqa: E402
+from scripts import colab_batch_assets, colab_bgm_batch, colab_bgm_worker, colab_remote_worker, scan_static_bank_gaps  # noqa: E402
 
 
 class TestColabUpgrades(unittest.TestCase):
@@ -178,6 +178,69 @@ class TestColabUpgrades(unittest.TestCase):
             self.assertEqual(sm["image_bank"][0]["path"], "assets/static_bank/image_bank/vimg_90_ai.png")
             cm = json.loads(covers_manifest.read_text(encoding="utf-8"))
             self.assertEqual(cm["covers"][0], {"id": "acov_31_desk", "file": "acov_31_desk.png", "tags": ["desk", "ai"]})
+
+    def test_i2v_source_selection_prompt_and_family_routing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pub = Path(td)
+            img_dir = pub / "assets" / "static_bank" / "image_bank"
+            img_dir.mkdir(parents=True)
+            Image.new("RGB", (64, 64), (20, 20, 20)).save(img_dir / "vimg_wifi.png")
+            Image.new("RGB", (64, 64), (20, 20, 20)).save(img_dir / "vimg_cpu.png")
+            bank = [
+                {"id": "vimg_wifi", "path": "assets/static_bank/image_bank/vimg_wifi.png", "tags": ["wifi", "network"]},
+                {"id": "vimg_cpu", "path": "assets/static_bank/image_bank/vimg_cpu.png", "tags": ["chip", "gpu"]},
+            ]
+            picked = scan_static_bank_gaps.pick_i2v_source_image(
+                "家里WiFi信号穿墙弱",
+                ["wifi", "network"],
+                bank,
+                used_ids=set(),
+                public_dir=pub,
+            )
+            self.assertIsNotNone(picked)
+            self.assertEqual(picked["id"], "vimg_wifi")
+            prompt = scan_static_bank_gaps.build_i2v_prompt("家里WiFi信号穿墙弱", ["wifi", "network"])
+            self.assertFalse(scan_static_bank_gaps.has_cjk(prompt))
+            self.assertIn("ripples", prompt.lower())
+            self.assertEqual(colab_remote_worker.select_i2v_pipeline_family("Lightricks/LTX-Video"), "ltx")
+            self.assertEqual(
+                colab_remote_worker.select_i2v_pipeline_family("Wan-AI/Wan2.1-I2V-14B-480P-Diffusers"),
+                "wan",
+            )
+
+    def test_bgm_plan_crossfade_and_qc_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bgm_dir = Path(td)
+            (bgm_dir / "09_Upbeat_Pulse_Fireworks_CC0.mp3").write_bytes(b"")
+            plan = colab_bgm_batch.build_bgm_plan(
+                limit=3,
+                styles=["minimal_lofi_tech", "upbeat_tech"],
+                duration_sec=60.0,
+                bgm_dir=bgm_dir,
+            )
+            self.assertEqual(plan["plannedCount"], 3)
+            self.assertTrue(plan["items"][0]["id"].startswith("10_Minimal_Lofi_Tech_Colab"))
+            self.assertTrue(plan["items"][1]["id"].startswith("11_Upbeat_Tech_Colab"))
+            for item in plan["items"]:
+                self.assertIn("no vocals", item["prompt"].lower())
+
+        # Crossfade loop extends 100 samples to exact 250 samples
+        seg = [0.2] * 100
+        ext = colab_bgm_worker.extend_with_crossfade(seg, sample_rate=10, target_sec=25.0, fade_sec=1.0)
+        self.assertEqual(len(ext), 250)
+
+        ok_stats = colab_bgm_worker.compute_audio_stats([0.2, -0.2] * 50)
+        self.assertTrue(colab_bgm_worker.evaluate_bgm_qc(ok_stats)[0])
+
+        silent_stats = colab_bgm_worker.compute_audio_stats([0.0] * 100)
+        ok_silent, reasons_silent = colab_bgm_worker.evaluate_bgm_qc(silent_stats)
+        self.assertFalse(ok_silent)
+        self.assertIn("too_quiet", reasons_silent)
+
+        nan_stats = colab_bgm_worker.compute_audio_stats([float("nan"), 0.1])
+        ok_nan, reasons_nan = colab_bgm_worker.evaluate_bgm_qc(nan_stats)
+        self.assertFalse(ok_nan)
+        self.assertIn("non_finite_samples", reasons_nan)
 
 
 if __name__ == "__main__":

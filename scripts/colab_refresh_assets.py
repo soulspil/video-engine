@@ -42,6 +42,12 @@ def main() -> int:
         help="Target asset bank (default: both)",
     )
     parser.add_argument("--no-quarantine", action="store_true", help="Skip P0 backfill for quarantine_garbled_text/ PNGs")
+    parser.add_argument(
+        "--broll-mode",
+        choices=("t2v", "i2v"),
+        default="t2v",
+        help="B-roll generation mode: t2v (text-to-video) or i2v (image_bank first frame to video)",
+    )
     parser.add_argument("--gpu", default="L4", help="Colab Pro GPU type: T4, L4, A100 (default: L4)")
     parser.add_argument(
         "--fallback-gpus",
@@ -77,7 +83,8 @@ def main() -> int:
     parser.add_argument("--no-remote-ocr", action="store_true", help="Disable remote EasyOCR pseudo-text gate")
     parser.add_argument("--remote-retries", type=int, default=1, help="Remote QC re-roll retries per item (default: 1)")
     parser.add_argument("--image-model", default=None, help="Override HuggingFace image model ID")
-    parser.add_argument("--video-model", default=None, help="Override HuggingFace video model ID")
+    parser.add_argument("--video-model", default=None, help="Override HuggingFace T2V model ID")
+    parser.add_argument("--i2v-model", default=None, help="Override HuggingFace I2V model ID (default: Lightricks/LTX-Video)")
     parser.add_argument("--dry-run", action="store_true", help="Scan gaps and print Colab commands without spinning up GPU")
     args = parser.parse_args()
 
@@ -94,6 +101,8 @@ def main() -> int:
             str(args.limit),
             "--kind",
             args.kind,
+            "--broll-mode",
+            args.broll_mode,
             "--out",
             str(plan_path),
         ]
@@ -140,6 +149,8 @@ def main() -> int:
         batch_cmd.extend(["--image-model", args.image_model])
     if args.video_model:
         batch_cmd.extend(["--video-model", args.video_model])
+    if args.i2v_model:
+        batch_cmd.extend(["--i2v-model", args.i2v_model])
     if args.dry_run:
         batch_cmd.append("--dry-run")
 

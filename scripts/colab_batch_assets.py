@@ -403,7 +403,8 @@ def main() -> int:
         help="Automatic remote re-roll retries per item on QC/OCR failure (default: 1)",
     )
     parser.add_argument("--image-model", default=None, help="Override HuggingFace image model ID on Colab")
-    parser.add_argument("--video-model", default=None, help="Override HuggingFace video model ID on Colab")
+    parser.add_argument("--video-model", default=None, help="Override HuggingFace T2V model ID on Colab")
+    parser.add_argument("--i2v-model", default=None, help="Override HuggingFace I2V model ID on Colab (default: Lightricks/LTX-Video)")
     parser.add_argument("--exec-timeout", type=float, default=0.0, help="colab exec idle timeout seconds (0 = no limit, default 0)")
     parser.add_argument("--staging-dir", type=Path, default=None, help="Optional directory to keep downloaded archive")
     parser.add_argument("--dry-run", action="store_true", help="Print exact Colab CLI commands without provisioning GPU")
@@ -453,7 +454,26 @@ def main() -> int:
             if args.drive_cache:
                 run_cmd([colab, "drivemount", "-s", session, "/content/drive"], dry_run=args.dry_run)
             run_cmd([colab, "install", "-s", session, *pip_pkgs], dry_run=args.dry_run)
-            run_cmd([colab, "upload", "-s", session, str(plan_path), "/content/asset_plan.json"], dry_run=args.dry_run)
+
+            # Prepare remote plan copy (uploads local I2V source frames without mutating caller's plan JSON)
+            remote_plan_path = plan_path
+            i2v_uploads: list[tuple[Path, str]] = []
+            plan_copy = json.loads(json.dumps(plan))
+            for item in plan_copy.get("items", []):
+                if item.get("kind") == "broll_bank" and item.get("mode") == "i2v":
+                    src_str = str(item.get("source_image_path") or "").strip()
+                    src_path = Path(src_str)
+                    if src_str and src_path.is_file():
+                        remote_src = f"/content/i2v_{item['id']}{src_path.suffix or '.png'}"
+                        i2v_uploads.append((src_path, remote_src))
+                        item["remote_source_image"] = remote_src
+            if i2v_uploads:
+                remote_plan_path = tmp_path / "asset_plan_remote.json"
+                remote_plan_path.write_text(json.dumps(plan_copy, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                for local_img, remote_img in i2v_uploads:
+                    run_cmd([colab, "upload", "-s", session, str(local_img), remote_img], dry_run=args.dry_run)
+
+            run_cmd([colab, "upload", "-s", session, str(remote_plan_path), "/content/asset_plan.json"], dry_run=args.dry_run)
             run_cmd([colab, "upload", "-s", session, str(REMOTE_WORKER), "/content/colab_remote_worker.py"], dry_run=args.dry_run)
             exec_cmd = [colab, "exec", "-s", session, "--timeout", str(args.exec_timeout), "-f", str(REMOTE_WORKER)]
             hf_token = resolve_hf_token()
@@ -473,6 +493,8 @@ def main() -> int:
                 exec_cmd.extend(["--env", f"COLAB_IMAGE_MODEL={args.image_model}"])
             if args.video_model:
                 exec_cmd.extend(["--env", f"COLAB_VIDEO_MODEL={args.video_model}"])
+            if args.i2v_model:
+                exec_cmd.extend(["--env", f"COLAB_I2V_MODEL={args.i2v_model}"])
             run_cmd(exec_cmd, dry_run=args.dry_run)
             run_cmd([colab, "download", "-s", session, "/content/out_assets.tar.gz", str(local_archive)], dry_run=args.dry_run)
         finally:

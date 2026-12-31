@@ -27,6 +27,7 @@ OUT_DIR = Path(os.environ.get("COLAB_ASSET_OUT", "/content/out_assets"))
 ARCHIVE_PATH = Path(os.environ.get("COLAB_ASSET_ARCHIVE", "/content/out_assets.tar.gz"))
 IMAGE_MODEL = os.environ.get("COLAB_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
 VIDEO_MODEL = os.environ.get("COLAB_VIDEO_MODEL", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers")
+I2V_MODEL = os.environ.get("COLAB_I2V_MODEL", "Lightricks/LTX-Video")
 ENABLE_REMOTE_QC = os.environ.get("COLAB_REMOTE_QC", "1") != "0"
 ENABLE_REMOTE_OCR = os.environ.get("COLAB_REMOTE_OCR", "1") != "0"
 REMOTE_RETRIES = max(0, int(os.environ.get("COLAB_REMOTE_RETRIES", "1")))
@@ -392,6 +393,140 @@ def generate_brolls(items: list[dict], out_dir: Path, ocr_reader: Any | None) ->
     return generated
 
 
+def select_i2v_pipeline_family(model_id: str) -> str:
+    """Return 'wan' or 'ltx' based on the configured HuggingFace I2V model ID."""
+    low = model_id.lower()
+    if "wan" in low:
+        return "wan"
+    return "ltx"
+
+
+def generate_brolls_i2v(items: list[dict], out_dir: Path, ocr_reader: Any | None) -> list[dict]:
+    import torch
+    from PIL import Image, ImageOps
+    from diffusers.utils import export_to_video
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    family = select_i2v_pipeline_family(I2V_MODEL)
+    print(f"[REMOTE] Loading I2V pipeline ({family}): {I2V_MODEL}")
+    if family == "wan":
+        from diffusers import AutoencoderKLWan, WanImageToVideoPipeline
+
+        vae = AutoencoderKLWan.from_pretrained(I2V_MODEL, subfolder="vae", torch_dtype=torch.float32)
+        pipe = WanImageToVideoPipeline.from_pretrained(I2V_MODEL, vae=vae, torch_dtype=torch.bfloat16)
+    else:
+        from diffusers import LTXImageToVideoPipeline
+
+        vae = None
+        pipe = LTXImageToVideoPipeline.from_pretrained(I2V_MODEL, torch_dtype=torch.bfloat16)
+    pipe.enable_model_cpu_offload()
+
+    base_neg_prompt = (
+        "bright white background, text, letters, watermark, logo, blurry, distorted, "
+        "morphing artifacts, jitter, rapid camera shake, static frozen frame"
+    )
+    max_attempts = 1 + REMOTE_RETRIES
+    generated: list[dict] = []
+    for idx, item in enumerate(items, 1):
+        asset_id = item["id"]
+        src_path = Path(str(item.get("remote_source_image") or ""))
+        if not src_path.is_file():
+            print(f"[REMOTE][I2V][WARN] Missing uploaded source image for {asset_id}: {src_path}")
+            continue
+
+        target_size = (480, 832) if family == "wan" else (512, 896)
+        init_img = ImageOps.fit(Image.open(src_path).convert("RGB"), target_size, Image.Resampling.LANCZOS)
+        prompt = item["prompt"]
+        extra_neg = str(item.get("negative_prompt_extra") or "").strip()
+        neg_prompt = f"{base_neg_prompt}, {extra_neg}" if extra_neg else base_neg_prompt
+
+        best_frames = None
+        best_reasons: list[str] = []
+        best_ocr_hits: list[str] = []
+        best_seed = 0
+        passed = False
+        attempts_used = 0
+
+        for attempt_idx in range(1, max_attempts + 1):
+            attempts_used = attempt_idx
+            seed = int(item["seed"]) if (attempt_idx == 1 and item.get("seed")) else secrets.randbits(32)
+            print(
+                f"[REMOTE][I2V {idx}/{len(items)}] {asset_id} "
+                f"(family={family}, src={src_path.name}, attempt={attempt_idx}/{max_attempts}, seed={seed}) ..."
+            )
+            gen = torch.Generator("cpu").manual_seed(seed)
+            if family == "wan":
+                frames = pipe(
+                    image=init_img,
+                    prompt=prompt,
+                    negative_prompt=neg_prompt,
+                    width=480,
+                    height=832,
+                    num_frames=81,
+                    guidance_scale=5.0,
+                    num_inference_steps=30,
+                    generator=gen,
+                ).frames[0]
+                out_fps = 16
+            else:
+                frames = pipe(
+                    image=init_img,
+                    prompt=prompt,
+                    negative_prompt=neg_prompt,
+                    width=512,
+                    height=896,
+                    num_frames=97,
+                    num_inference_steps=40,
+                    guidance_scale=3.0,
+                    generator=gen,
+                ).frames[0]
+                out_fps = 24
+
+            if not ENABLE_REMOTE_QC:
+                best_frames = frames
+                best_seed = seed
+                passed = True
+                break
+
+            mid_pil = _to_pil_frame(frames[len(frames) // 2])
+            ocr_hits = scan_image_ocr(ocr_reader, mid_pil)
+            ok, reasons = evaluate_video_qc(frames, ocr_hits=ocr_hits)
+            if best_frames is None or (ok and not passed) or (len(reasons) < len(best_reasons)):
+                best_frames = frames
+                best_reasons = reasons
+                best_ocr_hits = ocr_hits
+                best_seed = seed
+            if ok:
+                passed = True
+                print(f"[REMOTE][QC PASS] {asset_id}")
+                break
+            print(
+                f"[REMOTE][QC RETRY] {asset_id} attempt={attempt_idx}/{max_attempts} "
+                f"reasons={reasons} ocr={ocr_hits[:3]}"
+            )
+
+        assert best_frames is not None
+        dest = out_dir / f"{asset_id}.mp4"
+        export_to_video(best_frames, str(dest), fps=out_fps)
+        generated.append(
+            {
+                **item,
+                "mode": "i2v",
+                "remote_rel_path": f"broll_bank/{asset_id}.mp4",
+                "seed_used": best_seed,
+                "qc_status": "PASS" if passed else "WARN",
+                "qc_attempts": attempts_used,
+                "qc_reasons": best_reasons,
+                "ocr_hits": best_ocr_hits[:5],
+            }
+        )
+    del pipe
+    if vae is not None:
+        del vae
+    torch.cuda.empty_cache()
+    return generated
+
+
 def main() -> None:
     import torch
 
@@ -406,14 +541,18 @@ def main() -> None:
 
     img_items = [x for x in items if x.get("kind") in ("image_bank", "article_covers")]
     broll_items = [x for x in items if x.get("kind") == "broll_bank"]
+    i2v_items = [x for x in broll_items if x.get("mode") == "i2v" and x.get("remote_source_image")]
+    t2v_items = [x for x in broll_items if x not in i2v_items]
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     ocr_reader = load_ocr_reader() if (img_items or broll_items) else None
     results: list[dict] = []
     if img_items:
         results.extend(generate_images(img_items, OUT_DIR, ocr_reader))
-    if broll_items:
-        results.extend(generate_brolls(broll_items, OUT_DIR / "broll_bank", ocr_reader))
+    if t2v_items:
+        results.extend(generate_brolls(t2v_items, OUT_DIR / "broll_bank", ocr_reader))
+    if i2v_items:
+        results.extend(generate_brolls_i2v(i2v_items, OUT_DIR / "broll_bank", ocr_reader))
 
     manifest_out = OUT_DIR / "remote_manifest.json"
     manifest_out.write_text(json.dumps({"items": results}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

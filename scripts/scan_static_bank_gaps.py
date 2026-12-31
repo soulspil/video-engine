@@ -75,6 +75,13 @@ ARTICLE_COVER_STYLE_SUFFIX = (
     "strictly zero text, zero letters, zero numbers, zero logos, zero QR codes, zero watermarks."
 )
 
+DARK_BROLL_I2V_MOTION_PROMPT = (
+    "Subtle continuous camera dolly-in and gentle orbital parallax around the main subject, "
+    "soft drifting cool cyan (#38BDF8) and warm amber (#F59E0B) rim light reflections, "
+    "smooth steady cinematic motion across the full shot, locked dark obsidian atmosphere, "
+    "strictly zero text, zero letters, zero garbled glyphs, zero camera shake, zero morphing distortion."
+)
+
 # Ordered from most specific to broadest; each rule yields a concrete zero-text English visual scene
 CONCEPT_SCENE_RULES: list[tuple[tuple[str, ...], str, str]] = [
     (
@@ -443,6 +450,53 @@ def match_bank_items(
     return matched_ids
 
 
+def pick_i2v_source_image(
+    topic: str,
+    tags: list[str],
+    image_bank: list[dict[str, Any]],
+    used_ids: set[str],
+    public_dir: Path = VIDEO_ENGINE_DIR / "public",
+) -> dict[str, Any] | None:
+    """Select the best matching local image_bank PNG as first frame for I2V B-roll generation."""
+    haystack = (topic + " " + " ".join(tags)).lower()
+    expanded: set[str] = set()
+    for eng_key, zh_list in BILINGUAL_SYNONYMS.items():
+        if any(w in haystack for w in zh_list):
+            expanded.add(eng_key)
+
+    best_score = -1
+    best_item: dict[str, Any] | None = None
+    for item in image_bank:
+        item_id = str(item.get("id", ""))
+        rel_path = str(item.get("path", "")).strip()
+        if not item_id or not rel_path:
+            continue
+        abs_path = public_dir / rel_path
+        if not abs_path.is_file():
+            continue
+        item_tags = [str(t).lower() for t in item.get("tags", []) if str(t).strip()]
+        score = sum(2 for t in item_tags if t in haystack or t in expanded)
+        if item_id not in used_ids:
+            score += 1
+        if score > best_score:
+            best_score = score
+            best_item = {**item, "_abs_path": str(abs_path)}
+    return best_item
+
+
+def build_i2v_prompt(topic: str, tags: list[str]) -> str:
+    """Build a pure-English motion-focused prompt for Image-to-Video B-roll generation."""
+    base_motion = DARK_BROLL_I2V_MOTION_PROMPT
+    haystack = (topic + " " + " ".join(tags)).lower()
+    if any(k in haystack for k in ("网络", "wifi", "router", "信号", "network")):
+        return f"Gentle concentric cyan light ripples expanding smoothly outward. {base_motion}"
+    if any(k in haystack for k in ("语音", "语气", "耳机", "音频", "voice", "audio")):
+        return f"Soft translucent soundwave ripples gliding gracefully through the air. {base_motion}"
+    if any(k in haystack for k in ("电池", "快充", "发热", "battery", "charge", "thermal")):
+        return f"Warm amber energy glow pulsing subtly along metallic edges. {base_motion}"
+    return base_motion
+
+
 def slugify_id(prefix: str, index: int, text: str) -> str:
     ascii_words = re.findall(r"[a-zA-Z0-9]+", text.lower())
     suffix = "_".join(ascii_words[:3]) if ascii_words else f"topic_{index:02d}"
@@ -657,6 +711,12 @@ def main() -> int:
         help="Target asset bank(s) to plan for",
     )
     parser.add_argument(
+        "--broll-mode",
+        choices=("t2v", "i2v"),
+        default="t2v",
+        help="B-roll generation mode: t2v (Wan2.1 text-to-video) or i2v (image_bank first-frame to video)",
+    )
+    parser.add_argument(
         "--no-quarantine",
         action="store_true",
         help="Skip P0 backfill jobs for PNGs sitting in quarantine_garbled_text/",
@@ -689,6 +749,7 @@ def main() -> int:
     articles = collect_recent_articles(ARTICLE_DIR, None if args.days <= 0 else args.days) if want_article else []
     next_img_idx = next_sequence_index(image_bank, "vimg")
     next_broll_idx = next_sequence_index(broll_bank, "colab_broll")
+    used_i2v_sources: set[str] = set()
 
     plan_items: list[dict[str, Any]] = []
     skipped_circuit: list[str] = []
@@ -773,18 +834,43 @@ def main() -> int:
             seen_topics.add(title)
 
         if want_broll and len(broll_hits) == 0 and len(plan_items) < args.limit:
-            item = make_plan_item(
-                kind="broll_bank",
-                asset_id=slugify_id("colab_broll", next_broll_idx, " ".join(t for t in clean_tags if not has_cjk(t)) or title),
-                priority="P2_BROLL_GAP",
-                src_ep=src_ep,
-                topic=title,
-                tags=clean_tags,
+            src_img = (
+                pick_i2v_source_image(title, clean_tags, image_bank, used_i2v_sources)
+                if args.broll_mode == "i2v"
+                else None
             )
-            if item is not None:
-                plan_items.append(item)
-                next_broll_idx += 1
-            seen_topics.add(title)
+            if src_img is not None:
+                used_i2v_sources.add(str(src_img["id"]))
+                item = make_plan_item(
+                    kind="broll_bank",
+                    asset_id=slugify_id("colab_broll", next_broll_idx, " ".join(t for t in clean_tags if not has_cjk(t)) or title),
+                    priority="P2_BROLL_I2V_GAP",
+                    src_ep=src_ep,
+                    topic=title,
+                    tags=clean_tags,
+                )
+                if item is not None:
+                    item["mode"] = "i2v"
+                    item["source_image_id"] = str(src_img["id"])
+                    item["source_image_path"] = str(src_img["_abs_path"])
+                    item["prompt"] = build_i2v_prompt(title, clean_tags)
+                    plan_items.append(item)
+                    next_broll_idx += 1
+                seen_topics.add(title)
+            else:
+                item = make_plan_item(
+                    kind="broll_bank",
+                    asset_id=slugify_id("colab_broll", next_broll_idx, " ".join(t for t in clean_tags if not has_cjk(t)) or title),
+                    priority="P2_BROLL_GAP",
+                    src_ep=src_ep,
+                    topic=title,
+                    tags=clean_tags,
+                )
+                if item is not None:
+                    item["mode"] = "t2v"
+                    plan_items.append(item)
+                    next_broll_idx += 1
+                seen_topics.add(title)
 
     # Article covers (16:9 natural daylight photography)
     if want_article and len(plan_items) < args.limit:
