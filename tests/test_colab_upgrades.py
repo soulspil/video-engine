@@ -14,7 +14,15 @@ VIDEO_ENGINE_DIR = Path(__file__).resolve().parent.parent
 if str(VIDEO_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(VIDEO_ENGINE_DIR))
 
-from scripts import colab_batch_assets, colab_bgm_batch, colab_bgm_worker, colab_remote_worker, scan_static_bank_gaps  # noqa: E402
+from scripts import (  # noqa: E402
+    colab_batch_assets,
+    colab_bgm_batch,
+    colab_bgm_worker,
+    colab_ocr_audit,
+    colab_ocr_audit_worker,
+    colab_remote_worker,
+    scan_static_bank_gaps,
+)
 
 
 class TestColabUpgrades(unittest.TestCase):
@@ -241,6 +249,56 @@ class TestColabUpgrades(unittest.TestCase):
         ok_nan, reasons_nan = colab_bgm_worker.evaluate_bgm_qc(nan_stats)
         self.assertFalse(ok_nan)
         self.assertIn("non_finite_samples", reasons_nan)
+
+    def test_ocr_audit_aggregation_and_quarantine(self) -> None:
+        index = [
+            {"bank": "broll_bank", "id": "b1", "source_path": "/tmp/b1.mp4", "frame_file": "frames/b1_f0.jpg"},
+            {"bank": "broll_bank", "id": "b1", "source_path": "/tmp/b1.mp4", "frame_file": "frames/b1_f1.jpg"},
+            {"bank": "image_bank", "id": "v1", "source_path": "/tmp/v1.png", "frame_file": "frames/v1.jpg"},
+        ]
+        agg = colab_ocr_audit_worker.aggregate_asset_results(
+            {"frames/b1_f0.jpg": [], "frames/b1_f1.jpg": ["WATERMARK(0.92)"], "frames/v1.jpg": []},
+            index,
+        )
+        by_id = {x["id"]: x for x in agg}
+        self.assertTrue(by_id["b1"]["flagged"])
+        self.assertEqual(by_id["b1"]["frames_scanned"], 2)
+        self.assertFalse(by_id["v1"]["flagged"])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img_dir = root / "static" / "image_bank"
+            img_dir.mkdir(parents=True)
+            v_file = img_dir / "v_bad.png"
+            Image.new("RGB", (32, 32), (10, 10, 10)).save(v_file)
+            sm = root / "static" / "manifest.json"
+            sm.write_text(json.dumps({"image_bank": [{"id": "v_bad", "path": "assets/static_bank/image_bank/v_bad.png"}]}), encoding="utf-8")
+
+            c_dir = root / "covers"
+            c_dir.mkdir(parents=True)
+            c_file = c_dir / "c_bad.png"
+            Image.new("RGB", (32, 32), (200, 200, 200)).save(c_file)
+            cm = c_dir / "manifest.json"
+            cm.write_text(json.dumps({"covers": [{"id": "c_bad", "file": "c_bad.png", "tags": ["ai"]}]}), encoding="utf-8")
+
+            q_dir = root / "static" / "quarantine_garbled_text"
+            moved = colab_ocr_audit.apply_quarantine(
+                {
+                    "results": [
+                        {"bank": "image_bank", "id": "v_bad", "source_path": str(v_file), "flagged": True, "ocr_hits": ["XYZ(0.91)"]},
+                        {"bank": "article_covers", "id": "c_bad", "source_path": str(c_file), "flagged": True, "ocr_hits": ["TEST(0.88)"]},
+                    ]
+                },
+                static_manifest_path=sm,
+                quarantine_garbled_dir=q_dir,
+                article_covers_dir=c_dir,
+                article_covers_manifest_path=cm,
+            )
+            self.assertEqual(moved, 2)
+            self.assertTrue((q_dir / "v_bad.png").is_file())
+            self.assertTrue((c_dir / "_quarantine" / "c_bad.png").is_file())
+            self.assertEqual(json.loads(sm.read_text(encoding="utf-8"))["image_bank"], [])
+            self.assertEqual(json.loads(cm.read_text(encoding="utf-8"))["covers"], [])
 
 
 if __name__ == "__main__":
